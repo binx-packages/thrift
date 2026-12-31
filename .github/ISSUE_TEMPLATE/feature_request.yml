@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve grpc!
+        Thanks for helping improve thrift!
 
   - type: textarea
     id: problem

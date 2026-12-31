@@ -65,7 +65,7 @@ for _ in $(seq "$rounds"); do
     started $name
     .bin/go load $port "$callers" "$seconds" > .bin/out
     echo "$name binary $(cat .bin/out) $(($(ps -o rss= -p $pid) / 1024))"
-    kill $pid
+    kill $pid 2>/dev/null
     wait $pid 2> /dev/null || true
   done
 done | median

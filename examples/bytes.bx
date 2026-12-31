@@ -1,0 +1,17 @@
+/*
+  An order as bytes, for a file, a queue or a cache: no service needed.
+
+    binx run bytes.bx
+*/
+
+import shop_thrift.{Line, Order}
+
+fn main() -> ! {
+  let order = Order(id: 12, lines: [Line("latte", 525)])
+  let data = order.encode_as("compact")
+  print("{data.len()} bytes: {data.hex()}")
+
+  let back = shop_thrift.decode_order_as(data, "compact")
+  print("{back.lines[0].item} for {back.city}")
+  print(back.json()?)
+}

@@ -1,7 +1,6 @@
 # Every push and pull request runs the package's tests on Linux and macOS,
-# with 100% coverage required (test.sh), gRPC's interop tests against
-# Google's Go implementation, and the Connect conformance suite. Once a week too, so a new BinX that breaks
-# something shows up even when nothing here changed.
+# with 100% coverage required (test.sh). Once a week too, so a new BinX that
+# breaks something shows up even when nothing here changed.
 name: tests
 
 on:
@@ -9,7 +8,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "47 6 * * 1"
+    - cron: "41 6 * * 1"
 
 jobs:
   test:
@@ -34,39 +33,3 @@ jobs:
       - run: echo "$PWD/.compiler/target/release" >> "$GITHUB_PATH"
 
       - run: ./test.sh
-
-  interop:
-    name: interop with Go
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: binx-lang/compiler
-          path: .compiler
-      - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y clang
-      - run: cargo build --release --manifest-path .compiler/Cargo.toml
-      - run: echo "$PWD/.compiler/target/release" >> "$GITHUB_PATH"
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: interop/go/go.mod
-      - run: interop/run.sh
-
-  conformance:
-    name: Connect conformance
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: binx-lang/compiler
-          path: .compiler
-      - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y clang
-      - run: cargo build --release --manifest-path .compiler/Cargo.toml
-      - run: echo "$PWD/.compiler/target/release" >> "$GITHUB_PATH"
-      - uses: actions/setup-go@v7
-        with:
-          go-version: "1.26"
-      - run: conformance/run.sh

@@ -117,13 +117,15 @@ fn test_tls_with_certificates_on_both_sides() -> ! {
   assert_eq(shop_thrift.shop_client(c).ping("a")?, "a")
   assert((who.receive() ?? "").contains("montreal-payments"), "the certificate's name")
 
-  // Without a certificate, nobody comes in.
-  match d.connect_timeout(2_000).timeout(2_000).connect() {
-    ok(other) -> match shop_thrift.shop_client(other).ping("a") {
-      ok(_) -> assert(false, "a certificate is needed")
-      err(e) -> assert_eq(values.kind(e), "Unavailable")
+  // Without a certificate, or with one from somebody else, nobody comes in.
+  for other in [d, d.with_cert("{TLS}/stranger-client.pem", "{TLS}/client.key")] {
+    match other.connect_timeout(2_000).timeout(2_000).lazy() {
+      ok(o) -> match shop_thrift.shop_client(o).ping("a") {
+        ok(_) -> assert(false, "a certificate is needed")
+        err(e) -> assert_eq(values.kind(e), "Unavailable")
+      }
+      err(e) -> assert(false, e.message)
     }
-    err(e) -> assert_eq(values.kind(e), "Unavailable")
   }
   s.stop()
 }

@@ -1,0 +1,25 @@
+/*
+  Orders two lattes from server.bx.
+
+    binx run client.bx
+*/
+
+import shop_thrift.{Line, Order}
+import thrift
+
+fn main() -> ! {
+  let shop = shop_thrift.shop_client(thrift.connect("127.0.0.1:9090")?)
+  shop.visit("/menu")
+
+  let id = shop.add_order(Order(lines: [Line("latte", 525), Line("latte", 525)], note: "hot"))
+  let order = shop.get_order(id)
+  print("order {order.id} for {order.city}: {order.lines.len()} lines, {order.status.name()}")
+
+  match shop.get_order(42) {
+    ok(o) -> print("order 42 is there, for {o.city}")
+    err(e) -> match shop_thrift.no_order_of(e) {
+      some(x) -> print(x.message)
+      none -> return e
+    }
+  }
+}

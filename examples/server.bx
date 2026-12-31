@@ -1,0 +1,54 @@
+/*
+  A café's orders, for programs in any language.
+
+    binx run server.bx      then, in another terminal:  binx run client.bx
+
+  shop_thrift.bx is made from shop.thrift, in the package's folder:
+
+    binx run tools/generate.bx --out examples examples/shop.thrift
+*/
+
+import json
+import shared
+import shop_thrift.{Order, ShopServer}
+import thrift
+
+// The handlers, over a table that all the connections share.
+fn shop(orders: shared.Table[Int, Order]) -> ShopServer {
+  ShopServer(
+    get_order: fn(_c, id) -> Order! {
+      match orders.get(id) {
+        some(o) -> o
+        none -> return shop_thrift.NoOrder("there is no order {id}").failure()
+      }
+    },
+    add_order: fn(_c, order: Order) -> Int! {
+      if order.lines.len() == 0 {
+        return Invalid("an order needs a line")
+      }
+      // Strangers may not fill the memory.
+      if orders.len() >= 10_000 {
+        return Conflict("no more orders today")
+      }
+      let id = orders.len() + 1
+      var mine = order
+      mine.id = id
+      orders.put(id, mine)
+      id
+    },
+    visit: fn(c, page) -> ! { print("{c.address} looked at {json.encode(page)}") },
+  )
+}
+
+fn main() -> ! {
+  let orders: shared.Table[Int, Order] = shared.table()
+  thrift.server()
+    .service(shop_thrift.shop_service(shop(orders)))
+    .around(fn(c, next) {
+    print("{c.service}.{c.method}")
+    next(c)
+  })
+    .on_failure(fn(c, e) { print("{c.method} failed: {e.message}") })
+    .at("127.0.0.1")
+    .serve(9090)
+}

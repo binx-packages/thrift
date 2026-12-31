@@ -1,0 +1,642 @@
+// Made from shop.thrift by thrift.generate. Change that file and make this one
+// again; changes here would be lost.
+
+import thrift
+
+// A café's orders.
+enum Status {
+  StatusNew
+  StatusPaid
+  StatusReady
+  // A number that this program doesn't know.
+  StatusUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      StatusNew -> 0
+      StatusPaid -> 1
+      StatusReady -> 2
+      StatusUnlisted(n) -> n
+    }
+  }
+
+  // As the .thrift file calls it.
+  fn name(self) -> String {
+    match self {
+      StatusNew -> "NEW"
+      StatusPaid -> "PAID"
+      StatusReady -> "READY"
+      StatusUnlisted(n) -> "{n}"
+    }
+  }
+}
+
+fn status_from_number(n: Int) -> Status {
+  match n {
+    0 -> StatusNew
+    1 -> StatusPaid
+    2 -> StatusReady
+    _ -> StatusUnlisted(n)
+  }
+}
+
+fn status_from_name(name: String) -> Status? {
+  match name {
+    "NEW" -> StatusNew
+    "PAID" -> StatusPaid
+    "READY" -> StatusReady
+    _ -> none
+  }
+}
+
+type Line {
+  item: String
+  cents: Int = 0
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_line(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_line(data: Bytes) -> Line! {
+  read_line(thrift.reader(data, "binary")?)
+}
+
+fn decode_line_as(data: Bytes, protocol: thrift.Protocol) -> Line! {
+  read_line(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_line(from: thrift.Reader) -> Line! {
+  var r = from
+  let v = r.read_shop_thrift_line()
+  r.finish()
+  v
+}
+
+type Order {
+  id: Int = 0
+  city: String = "Montreal"
+  lines: List[Line] = []
+  status: Status = StatusNew
+  note: String? = none
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_order(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_order(data: Bytes) -> Order! {
+  read_order(thrift.reader(data, "binary")?)
+}
+
+fn decode_order_as(data: Bytes, protocol: thrift.Protocol) -> Order! {
+  read_order(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_order(from: thrift.Reader) -> Order! {
+  var r = from
+  let v = r.read_shop_thrift_order()
+  r.finish()
+  v
+}
+
+type NoOrder {
+  message: String = ""
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_no_order(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+
+  // As a failure, to return from a function.
+  fn failure(self) -> Error {
+    var w = thrift.writer("binary")
+    w.write_shop_thrift_no_order(self)
+    thrift.exception("NotFound", self.message, "shop_thrift.NoOrder", w)
+  }
+}
+
+fn decode_no_order(data: Bytes) -> NoOrder! {
+  read_no_order(thrift.reader(data, "binary")?)
+}
+
+fn decode_no_order_as(data: Bytes, protocol: thrift.Protocol) -> NoOrder! {
+  read_no_order(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_no_order(from: thrift.Reader) -> NoOrder! {
+  var r = from
+  let v = r.read_shop_thrift_no_order()
+  r.finish()
+  v
+}
+
+// The NoOrder in a failure, when that's what it is.
+fn no_order_of(e: Error) -> NoOrder? {
+  match thrift.exception_in(e, "shop_thrift.NoOrder") {
+    some(data) -> (decode_no_order(data) catch _ { none })
+    none -> none
+  }
+}
+
+// ================================================================ Shop
+
+type ShopClient {
+  client: thrift.Client
+
+  // One order, by its number.
+  fn get_order(self, id: Int) -> Order! {
+    ask_shop_get_order(self.client, id)
+  }
+
+  fn add_order(self, order: Order) -> Int! {
+    ask_shop_add_order(self.client, order)
+  }
+
+  // Nobody waits for an answer.
+  fn visit(self, page: String) -> ! {
+    ask_shop_visit(self.client, page)
+  }
+}
+
+fn shop_client(client: thrift.Client) -> ShopClient {
+  ShopClient(client)
+}
+
+// The functions that answer Shop's calls.
+type ShopServer {
+  // One order, by its number.
+  get_order: fn(thrift.Call, Int) -> Order!
+  add_order: fn(thrift.Call, Order) -> Int!
+  // Nobody waits for an answer.
+  visit: fn(thrift.Call, String) -> !
+}
+
+fn shop_service(s: ShopServer) -> thrift.Service {
+  thrift.Service("Shop", [
+    thrift.Method("get_order", false, fn(c, r, w) => answer_shop_get_order(c, r, w, s.get_order)),
+    thrift.Method("add_order", false, fn(c, r, w) => answer_shop_add_order(c, r, w, s.add_order)),
+    thrift.Method("visit", true, fn(c, r, w) => answer_shop_visit(c, r, w, s.visit)),
+  ])
+}
+
+fn ask_shop_get_order(to: thrift.Client, id: Int) -> Order! {
+  var w = to.begin("get_order", false)
+  w.write_shop_thrift_shop_get_order_args(ShopGetOrderArgs(id))
+  var r = to.ask("get_order", w)
+  let got = r.read_shop_thrift_shop_get_order_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  match got.failure0 {
+    some(x) -> return to.hide(x.failure())
+    none -> {}
+  }
+  thrift.no_answer("get_order")
+}
+
+fn answer_shop_get_order(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, Int) -> Order!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_get_order_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = ShopGetOrderResult()
+  match run(c, args.id) {
+    ok(x) -> answer.success = x
+    err(e) -> {
+      var known = false
+      match no_order_of(e) {
+        some(x) -> {
+          answer.failure0 = x
+          known = true
+        }
+        none -> {}
+      }
+      if not known {
+        return e
+      }
+    }
+  }
+  var w = to
+  w.write_shop_thrift_shop_get_order_result(answer)
+  w
+}
+
+fn ask_shop_add_order(to: thrift.Client, order: Order) -> Int! {
+  var w = to.begin("add_order", false)
+  w.write_shop_thrift_shop_add_order_args(ShopAddOrderArgs(order))
+  var r = to.ask("add_order", w)
+  let got = r.read_shop_thrift_shop_add_order_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("add_order")
+}
+
+fn answer_shop_add_order(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, Order) -> Int!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_add_order_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = ShopAddOrderResult()
+  match run(c, args.order) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_shop_thrift_shop_add_order_result(answer)
+  w
+}
+
+fn ask_shop_visit(to: thrift.Client, page: String) -> ! {
+  var w = to.begin("visit", true)
+  w.write_shop_thrift_shop_visit_args(ShopVisitArgs(page))
+  to.tell("visit", w)
+}
+
+fn answer_shop_visit(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, String) -> !,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_visit_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  run(c, args.page)
+  to
+}
+
+private type ShopGetOrderArgs {
+  id: Int = 0
+}
+
+private type ShopGetOrderResult {
+  success: Order? = none
+  failure0: NoOrder? = none
+}
+
+private type ShopAddOrderArgs {
+  order: Order
+}
+
+private type ShopAddOrderResult {
+  success: Int? = none
+}
+
+private type ShopVisitArgs {
+  page: String = ""
+}
+
+// ================================================================ on the wire
+
+extend thrift.Writer {
+  var fn write_shop_thrift_line(self, v: Line) {
+    let was = self.open()
+    self.field(11, 1, "item")
+    self.string(v.item)
+    self.field(8, 2, "cents")
+    self.i32(v.cents)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_order(self, v: Order) {
+    let was = self.open()
+    self.field(10, 1, "id")
+    self.i64(v.id)
+    self.field(11, 2, "city")
+    self.string(v.city)
+    self.field(15, 3, "lines")
+    self.list(12, v.lines.len())
+    for x1 in v.lines {
+      self.write_shop_thrift_line(x1)
+    }
+    self.field(8, 4, "status")
+    self.i32(v.status.number())
+    match v.note {
+      some(x) -> {
+        self.field(11, 5, "note")
+        self.string(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_no_order(self, v: NoOrder) {
+    let was = self.open()
+    self.field(11, 1, "message")
+    self.string(v.message)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_get_order_args(self, v: ShopGetOrderArgs) {
+    let was = self.open()
+    self.field(10, 1, "id")
+    self.i64(v.id)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_get_order_result(self, v: ShopGetOrderResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(12, 0, "success")
+        self.write_shop_thrift_order(x)
+      }
+      none -> {}
+    }
+    match v.failure0 {
+      some(x) -> {
+        self.field(12, 1, "failure0")
+        self.write_shop_thrift_no_order(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_add_order_args(self, v: ShopAddOrderArgs) {
+    let was = self.open()
+    self.field(12, 1, "order")
+    self.write_shop_thrift_order(v.order)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_add_order_result(self, v: ShopAddOrderResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(10, 0, "success")
+        self.i64(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_visit_args(self, v: ShopVisitArgs) {
+    let was = self.open()
+    self.field(11, 1, "page")
+    self.string(v.page)
+    self.close(was)
+  }
+}
+
+extend thrift.Reader {
+  var fn read_shop_thrift_line(self) -> Line! {
+    let was = self.open(48)
+    var f0: String = ""
+    var f1: Int = 0
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.string()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    if seen0 & 1 == 0 {
+      return self.missing("Line", "item")
+    }
+    Line(item: f0, cents: f1)
+  }
+
+  var fn read_shop_thrift_order(self) -> Order! {
+    let was = self.open(96)
+    var f0: Int = 0
+    var f1: String = "Montreal"
+    var f2: List[Line] = []
+    var f3: Status = StatusNew
+    var f4: String? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        42 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i64()
+        }
+        75 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.string()
+        }
+        111 -> {
+          seen0 = self.once(seen0, 4)
+          let n1 = self.list(12)
+          for _ in 0..n1 {
+            let x1 = self.read_shop_thrift_line()
+            f2.push(x1)
+          }
+        }
+        136 -> {
+          seen0 = self.once(seen0, 8)
+          let n2 = self.i32()
+          f3 = status_from_number(n2)
+        }
+        171 -> {
+          seen0 = self.once(seen0, 16)
+          f4 = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    Order(id: f0, city: f1, lines: f2, status: f3, note: f4)
+  }
+
+  var fn read_shop_thrift_no_order(self) -> NoOrder! {
+    let was = self.open(32)
+    var f0: String = ""
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    NoOrder(message: f0)
+  }
+
+  var fn read_shop_thrift_shop_get_order_args(self) -> ShopGetOrderArgs! {
+    let was = self.open(32)
+    var f0: Int = 0
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        42 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i64()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    ShopGetOrderArgs(id: f0)
+  }
+
+  var fn read_shop_thrift_shop_get_order_result(self) -> ShopGetOrderResult! {
+    let was = self.open(48)
+    var f0: Order? = none
+    var f1: NoOrder? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        12 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.read_shop_thrift_order()
+        }
+        44 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.read_shop_thrift_no_order()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    ShopGetOrderResult(success: f0, failure0: f1)
+  }
+
+  var fn read_shop_thrift_shop_add_order_args(self) -> ShopAddOrderArgs! {
+    let was = self.open(32)
+    var f0: Order? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        44 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.read_shop_thrift_order()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    let r0 = match f0 {
+      some(x) -> x
+      none -> return self.missing("Shop add_order Args", "order")
+    }
+    ShopAddOrderArgs(order: r0)
+  }
+
+  var fn read_shop_thrift_shop_add_order_result(self) -> ShopAddOrderResult! {
+    let was = self.open(32)
+    var f0: Int? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        10 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i64()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    ShopAddOrderResult(success: f0)
+  }
+
+  var fn read_shop_thrift_shop_visit_args(self) -> ShopVisitArgs! {
+    let was = self.open(32)
+    var f0: String = ""
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    ShopVisitArgs(page: f0)
+  }
+}
