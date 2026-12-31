@@ -316,20 +316,11 @@ extend Code {
     let fields = self.fields_of(self.file, s)
     self.line("let was = self.open({16 + 16 * fields.len()})")
 
-    // With a required field that has no default, there is no value to begin
-    // with: each field waits in a variable, f0, f1, ...
-    var whole = true
-    for f in fields {
-      whole = whole and f.given != ""
-    }
-    if whole {
-      self.line("var v = {name}()")
-    } else {
-      for i, f in fields {
-        let zero = f.given == "" ? self.zero(f.shape) : f.given
-        let missing = f.given == "" and zero == "none"
-        self.line("var f{i}: {f.text}{missing ? "?" : ""} = {zero}")
-      }
+    // Each field waits in a variable, f0, f1, ... until all have come.
+    for i, f in fields {
+      let zero = f.given == "" ? self.zero(f.shape) : f.given
+      let missing = f.given == "" and zero == "none"
+      self.line("var f{i}: {f.text}{missing ? "?" : ""} = {zero}")
     }
     for at in 0..(fields.len() + 59) / 60 {
       self.line("var seen{at} = 0")
@@ -342,8 +333,12 @@ extend Code {
     for i, f in fields {
       self.begin("{f.def.id * 32 + kind_of(f.shape)} ->")
       self.line("seen{i / 60} = self.once(seen{i / 60}, {1 << i % 60})")
+      // An empty list or map is filled where it is.
+      self.into = f.given == "[]" or f.given == "\{\}" ? "f{i}" : ""
       let x = self.get(f.shape, false)
-      self.line(whole ? "v.{f.name} = {x}" : "f{i} = {x}")
+      if x != "f{i}" {
+        self.line("f{i} = {x}")
+      }
       self.end()
     }
     self.line("_ -> self.skip(f)")
@@ -366,7 +361,7 @@ extend Code {
         self.end()
       }
     }
-    let made = whole ? "v" : "{name}({parts.join(", ")})"
+    let made = "{name}({parts.join(", ")})"
     if has_rules(s) {
       self.line("let checked = {made}")
       self.line("checked.check()")

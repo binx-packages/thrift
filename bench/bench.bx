@@ -1,0 +1,105 @@
+/*
+  The benchmark's program, the same as go/main.go and rust/src/main.rs:
+
+    bench bytes PROTOCOL TIMES       an order to bytes and back: "write_ns read_ns size"
+    bench serve PORT                 a server that gives each order back
+    bench load PORT CALLERS SECONDS  calls it: "calls_per_second p50_us p99_us"
+
+  run.sh runs all three.
+*/
+
+import os
+import shop_thrift.{Line, Order}
+import thrift
+import time
+
+fn order() -> Order {
+  Order(
+    id: "20261231-0042",
+    city: "Montreal",
+    lines: [Line("latte", 525, ["no sugar", "hot"]), Line("croissant", 425), Line("crêpe", 850, ["maple syrup"])],
+    status: shop_thrift.StatusPaid,
+    paid: true,
+    weight: 0.82,
+    stock: {"latte": 40, "croissant": 12, "crêpe": 7},
+    number: 1048577,
+  )
+}
+
+// ================================================================ bytes
+
+fn bytes(protocol: thrift.Protocol, times: Int) -> ! {
+  let o = order()
+  var data = o.encode_as(protocol)
+  let size = data.len()
+
+  var began = time.now_ns() / 1000
+  for i in 0..times {
+    var one = o
+    one.number = i
+    data = one.encode_as(protocol)
+  }
+  let write = time.now_ns() / 1000 - began
+
+  began = time.now_ns() / 1000
+  var sum = 0
+  for _ in 0..times {
+    sum += shop_thrift.decode_order_as(data, protocol)?.number
+  }
+  let read = time.now_ns() / 1000 - began
+  assert(sum == times * (times - 1), "the last number, each time")
+  print("{write * 1000 / times} {read * 1000 / times} {size}")
+}
+
+// ================================================================ calls
+
+fn serve(port: Int) -> ! {
+  let shop = shop_thrift.ShopServer(put: fn(_c, o: Order) -> Order! { o })
+  thrift.server().service(shop_thrift.shop_service(shop)).at("127.0.0.1").serve(port)
+}
+
+fn load(port: Int, callers: Int, seconds: Int) -> ! {
+  let c = shop_thrift.shop_client(thrift.dial("127.0.0.1:{port}").connections(callers).connect()?)
+  let done: Channel[List[Int]!] = channel()
+  let last = time.now_ns() / 1000 + seconds * 1_000_000
+  for _ in 0..callers {
+    spawn call(c, last, done)
+  }
+  var all: List[Int] = []
+  for _ in 0..callers {
+    let mine: List[Int]! = done.receive() ?? []
+    for t in mine? {
+      all.push(t)
+    }
+  }
+  all.sort()
+  print("{all.len() / seconds} {all[all.len() / 2]} {all[all.len() * 99 / 100]}")
+}
+
+// One caller: how long each of its calls took, in microseconds.
+fn call(c: shop_thrift.ShopClient, last: Int, done: Channel[List[Int]!]) {
+  done.send(calls(c, last))
+}
+
+fn calls(c: shop_thrift.ShopClient, last: Int) -> List[Int]! {
+  let o = order()
+  var took: List[Int] = []
+  var now = time.now_ns() / 1000
+  while now < last {
+    let back = c.put(o)
+    assert(back.lines.len() == 3, "the same order")
+    let then = time.now_ns() / 1000
+    took.push(then - now)
+    now = then
+  }
+  took
+}
+
+fn main() -> ! {
+  let args = os.args()
+  match args[0] {
+    "bytes" -> bytes(thrift.Protocol.from(args[1])?, args[2].to_int() ?? 1)?
+    "serve" -> serve(args[1].to_int() ?? 0)?
+    _ -> load(args[1].to_int() ?? 0, args[2].to_int() ?? 1, args[3].to_int() ?? 1)?
+  }
+}

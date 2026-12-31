@@ -1,0 +1,13 @@
+{
+  "name": "shop_bench",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "thrift": ".."
+  },
+  "permissions": {
+    "thrift": [
+      "network",
+      "files"
+    ]
+  }
+}

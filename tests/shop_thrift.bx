@@ -1357,12 +1357,10 @@ extend thrift.Reader {
         111 -> {
           seen0 = self.once(seen0, 4)
           let n1 = self.list(12)
-          var v1: List[Line] = []
           for _ in 0..n1 {
             let x1 = self.read_shop_thrift_line()
-            v1.push(x1)
+            f2.push(x1)
           }
-          f2 = v1
         }
         136 -> {
           seen0 = self.once(seen0, 8)
@@ -1396,7 +1394,6 @@ extend thrift.Reader {
         366 -> {
           seen0 = self.once(seen0, 1024)
           let n3 = self.set(11)
-          var v3: List[String] = []
           var had3: Map[String, Bool] = {}
           for _ in 0..n3 {
             let at3 = self.position()
@@ -1404,21 +1401,18 @@ extend thrift.Reader {
             let key3 = self.since(at3)?
             if not had3.has(key3) {
               had3[key3] = true
-              v3.push(x3)
+              f10.push(x3)
             }
           }
-          f10 = v3
         }
         397 -> {
           seen0 = self.once(seen0, 2048)
           let n4 = self.map(11, 8)
-          var v4: Map[String, Int] = {}
           for _ in 0..n4 {
             let k4 = self.string()
             let x4 = self.i32()
-            v4[k4] = x4
+            f11[k4] = x4
           }
-          f11 = v4
         }
         419 -> {
           seen0 = self.once(seen0, 4096)
@@ -1435,7 +1429,6 @@ extend thrift.Reader {
         525 -> {
           seen0 = self.once(seen0, 32768)
           let n5 = self.map(8, 15)
-          var v5: Map[Int, List[String]] = {}
           for _ in 0..n5 {
             let k5 = self.i32()
             let n6 = self.list(11)
@@ -1445,14 +1438,12 @@ extend thrift.Reader {
               v6.push(x6)
             }
             let x5 = v6
-            v5[k5] = x5
+            f15[k5] = x5
           }
-          f15 = v5
         }
         557 -> {
           seen0 = self.once(seen0, 65536)
           let n7 = self.map(12, 8)
-          var v7: List[thrift.Entry[shared_thrift.Money, Int]] = []
           var had7: Map[String, Int] = {}
           for _ in 0..n7 {
             let at7 = self.position()
@@ -1460,14 +1451,13 @@ extend thrift.Reader {
             let key7 = self.since(at7)?
             let x7 = self.i32()
             match had7[key7] {
-              some(i) -> v7[i] = thrift.Entry(k7, x7)
+              some(i) -> f16[i] = thrift.Entry(k7, x7)
               none -> {
-                had7[key7] = v7.len()
-                v7.push(thrift.Entry(k7, x7))
+                had7[key7] = f16.len()
+                f16.push(thrift.Entry(k7, x7))
               }
             }
           }
-          f16 = v7
         }
         3210 -> {
           seen0 = self.once(seen0, 131072)
@@ -1485,7 +1475,18 @@ extend thrift.Reader {
 
   var fn read_shop_thrift_everything(self) -> Everything! {
     let was = self.open(208)
-    var v = Everything()
+    var f0: List[List[Bool]] = []
+    var f1: Map[Int, Map[Int, List[String]]] = {}
+    var f2: List[List[Int]] = []
+    var f3: List[List[thrift.Entry[Bool, Float]]] = []
+    var f4: List[thrift.Entry[Bytes, Bytes]] = []
+    var f5: List[Payment] = []
+    var f6: List[Status] = []
+    var f7: Everything? = none
+    var f8: Int = 0
+    var f9: Map[String, Float] = {}
+    var f10: List[Bytes] = []
+    var f11: List[shared_thrift.Money] = []
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1494,7 +1495,6 @@ extend thrift.Reader {
         47 -> {
           seen0 = self.once(seen0, 1)
           let n1 = self.list(15)
-          var v1: List[List[Bool]] = []
           for _ in 0..n1 {
             let n2 = self.list(2)
             var v2: List[Bool] = []
@@ -1503,14 +1503,12 @@ extend thrift.Reader {
               v2.push(x2)
             }
             let x1 = v2
-            v1.push(x1)
+            f0.push(x1)
           }
-          v.flags = v1
         }
         77 -> {
           seen0 = self.once(seen0, 2)
           let n3 = self.map(8, 13)
-          var v3: Map[Int, Map[Int, List[String]]] = {}
           for _ in 0..n3 {
             let k3 = self.i32()
             let n4 = self.map(10, 14)
@@ -1533,14 +1531,12 @@ extend thrift.Reader {
               v4[k4] = x4
             }
             let x3 = v4
-            v3[k3] = x3
+            f1[k3] = x3
           }
-          v.deep = v3
         }
         110 -> {
           seen0 = self.once(seen0, 4)
           let n6 = self.set(15)
-          var v6: List[List[Int]] = []
           var had6: Map[String, Bool] = {}
           for _ in 0..n6 {
             let at6 = self.position()
@@ -1554,15 +1550,13 @@ extend thrift.Reader {
             let key6 = self.since(at6)?
             if not had6.has(key6) {
               had6[key6] = true
-              v6.push(x6)
+              f2.push(x6)
             }
           }
-          v.sets = v6
         }
         143 -> {
           seen0 = self.once(seen0, 8)
           let n8 = self.list(13)
-          var v8: List[List[thrift.Entry[Bool, Float]]] = []
           for _ in 0..n8 {
             let n9 = self.map(2, 4)
             var v9: List[thrift.Entry[Bool, Float]] = []
@@ -1581,14 +1575,12 @@ extend thrift.Reader {
               }
             }
             let x8 = v9
-            v8.push(x8)
+            f3.push(x8)
           }
-          v.odd = v8
         }
         173 -> {
           seen0 = self.once(seen0, 16)
           let n10 = self.map(11, 11)
-          var v10: List[thrift.Entry[Bytes, Bytes]] = []
           var had10: Map[String, Int] = {}
           for _ in 0..n10 {
             let at10 = self.position()
@@ -1596,29 +1588,25 @@ extend thrift.Reader {
             let key10 = self.since(at10)?
             let x10 = self.binary()
             match had10[key10] {
-              some(i) -> v10[i] = thrift.Entry(k10, x10)
+              some(i) -> f4[i] = thrift.Entry(k10, x10)
               none -> {
-                had10[key10] = v10.len()
-                v10.push(thrift.Entry(k10, x10))
+                had10[key10] = f4.len()
+                f4.push(thrift.Entry(k10, x10))
               }
             }
           }
-          v.blobs = v10
         }
         207 -> {
           seen0 = self.once(seen0, 32)
           let n11 = self.list(12)
-          var v11: List[Payment] = []
           for _ in 0..n11 {
             let x11 = self.read_shop_thrift_payment()
-            v11.push(x11)
+            f5.push(x11)
           }
-          v.payments = v11
         }
         238 -> {
           seen0 = self.once(seen0, 64)
           let n12 = self.set(8)
-          var v12: List[Status] = []
           var had12: Map[String, Bool] = {}
           for _ in 0..n12 {
             let at12 = self.position()
@@ -1627,44 +1615,38 @@ extend thrift.Reader {
             let key12 = self.since(at12)?
             if not had12.has(key12) {
               had12[key12] = true
-              v12.push(x12)
+              f6.push(x12)
             }
           }
-          v.states = v12
         }
         268 -> {
           seen0 = self.once(seen0, 128)
-          v.inside = self.read_shop_thrift_everything()
+          f7 = self.read_shop_thrift_everything()
         }
         -24 -> {
           seen0 = self.once(seen0, 256)
-          v.below = self.i32()
+          f8 = self.i32()
         }
         653 -> {
           seen0 = self.once(seen0, 512)
           let n14 = self.map(16, 4)
-          var v14: Map[String, Float] = {}
           for _ in 0..n14 {
             let k14 = self.uuid()
             let x14 = self.double()
-            v14[k14] = x14
+            f9[k14] = x14
           }
-          v.by_id = v14
         }
         687 -> {
           seen0 = self.once(seen0, 1024)
           let n15 = self.list(11)
-          var v15: List[Bytes] = []
           for _ in 0..n15 {
             let x15 = self.binary()
-            v15.push(x15)
+            f10.push(x15)
           }
-          v.photos = v15
         }
         718 -> {
           seen0 = self.once(seen0, 2048)
           let n16 = self.set(12)
-          var v16: List[shared_thrift.Money] = []
           var had16: Map[String, Bool] = {}
           for _ in 0..n16 {
             let at16 = self.position()
@@ -1672,16 +1654,15 @@ extend thrift.Reader {
             let key16 = self.since(at16)?
             if not had16.has(key16) {
               had16[key16] = true
-              v16.push(x16)
+              f11.push(x16)
             }
           }
-          v.coins = v16
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Everything(flags: f0, deep: f1, sets: f2, odd: f3, blobs: f4, payments: f5, states: f6, inside: f7, below: f8, by_id: f9, photos: f10, coins: f11)
   }
 
   var fn read_shop_thrift_strict(self) -> Strict! {
@@ -1735,7 +1716,8 @@ extend thrift.Reader {
 
   var fn read_shop_thrift_old_order(self) -> OldOrder! {
     let was = self.open(48)
-    var v = OldOrder()
+    var f0: String = ""
+    var f1: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1743,22 +1725,22 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.id = self.string()
+          f0 = self.string()
         }
         139 -> {
           seen0 = self.once(seen0, 2)
-          v.status = self.string()
+          f1 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    OldOrder(id: f0, status: f1)
   }
 
   var fn read_shop_thrift_not_found(self) -> NotFound_! {
     let was = self.open(32)
-    var v = NotFound_()
+    var f0: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1766,18 +1748,20 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.id = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    NotFound_(id: f0)
   }
 
   var fn read_shop_thrift_sold_out(self) -> SoldOut! {
     let was = self.open(64)
-    var v = SoldOut()
+    var f0: String = ""
+    var f1: Int = 0
+    var f2: String? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1785,26 +1769,26 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.item = self.string()
+          f0 = self.string()
         }
         72 -> {
           seen0 = self.once(seen0, 2)
-          v.left = self.i32()
+          f1 = self.i32()
         }
         107 -> {
           seen0 = self.once(seen0, 4)
-          v.reason = self.string()
+          f2 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    SoldOut(item: f0, left: f1, reason: f2)
   }
 
   var fn read_shop_thrift_shop_get_order_args(self) -> ShopGetOrderArgs! {
     let was = self.open(32)
-    var v = ShopGetOrderArgs()
+    var f0: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1812,18 +1796,20 @@ extend thrift.Reader {
         0 -> break
         48 -> {
           seen0 = self.once(seen0, 1)
-          v.id = self.uuid()
+          f0 = self.uuid()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopGetOrderArgs(id: f0)
   }
 
   var fn read_shop_thrift_shop_get_order_result(self) -> ShopGetOrderResult! {
     let was = self.open(64)
-    var v = ShopGetOrderResult()
+    var f0: Order? = none
+    var f1: NotFound_? = none
+    var f2: shared_thrift.Closed_? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1831,21 +1817,21 @@ extend thrift.Reader {
         0 -> break
         12 -> {
           seen0 = self.once(seen0, 1)
-          v.success = self.read_shop_thrift_order()
+          f0 = self.read_shop_thrift_order()
         }
         44 -> {
           seen0 = self.once(seen0, 2)
-          v.failure0 = self.read_shop_thrift_not_found()
+          f1 = self.read_shop_thrift_not_found()
         }
         76 -> {
           seen0 = self.once(seen0, 4)
-          v.failure1 = self.read_shared_thrift_closed()
+          f2 = self.read_shared_thrift_closed()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopGetOrderResult(success: f0, failure0: f1, failure1: f2)
   }
 
   var fn read_shop_thrift_shop_save_order_args(self) -> ShopSaveOrderArgs! {
@@ -1878,7 +1864,7 @@ extend thrift.Reader {
 
   var fn read_shop_thrift_shop_save_order_result(self) -> ShopSaveOrderResult! {
     let was = self.open(32)
-    var v = ShopSaveOrderResult()
+    var f0: SoldOut? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1886,18 +1872,17 @@ extend thrift.Reader {
         0 -> break
         44 -> {
           seen0 = self.once(seen0, 1)
-          v.failure0 = self.read_shop_thrift_sold_out()
+          f0 = self.read_shop_thrift_sold_out()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopSaveOrderResult(failure0: f0)
   }
 
   var fn read_shop_thrift_shop_count_args(self) -> ShopCountArgs! {
     let was = self.open(16)
-    var v = ShopCountArgs()
     while true {
       let f = self.field()
       match f {
@@ -1906,12 +1891,12 @@ extend thrift.Reader {
       }
     }
     self.close(was)
-    v
+    ShopCountArgs()
   }
 
   var fn read_shop_thrift_shop_count_result(self) -> ShopCountResult! {
     let was = self.open(32)
-    var v = ShopCountResult()
+    var f0: Int? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1919,18 +1904,18 @@ extend thrift.Reader {
         0 -> break
         8 -> {
           seen0 = self.once(seen0, 1)
-          v.success = self.i32()
+          f0 = self.i32()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopCountResult(success: f0)
   }
 
   var fn read_shop_thrift_shop_visit_args(self) -> ShopVisitArgs! {
     let was = self.open(32)
-    var v = ShopVisitArgs()
+    var f0: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1938,18 +1923,25 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.page = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopVisitArgs(page: f0)
   }
 
   var fn read_shop_thrift_shop_many_args(self) -> ShopManyArgs! {
     let was = self.open(144)
-    var v = ShopManyArgs()
+    var f0: Int = 0
+    var f1: Int = 0
+    var f2: Int = 0
+    var f3: Int = 0
+    var f4: String = ""
+    var f5: Bool = false
+    var f6: Float = 0.0
+    var f7: Status = StatusNew
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1957,47 +1949,47 @@ extend thrift.Reader {
         0 -> break
         35 -> {
           seen0 = self.once(seen0, 1)
-          v.a = self.i8()
+          f0 = self.i8()
         }
         70 -> {
           seen0 = self.once(seen0, 2)
-          v.b = self.i16()
+          f1 = self.i16()
         }
         104 -> {
           seen0 = self.once(seen0, 4)
-          v.c = self.i32()
+          f2 = self.i32()
         }
         138 -> {
           seen0 = self.once(seen0, 8)
-          v.d = self.i64()
+          f3 = self.i64()
         }
         171 -> {
           seen0 = self.once(seen0, 16)
-          v.e = self.string()
+          f4 = self.string()
         }
         194 -> {
           seen0 = self.once(seen0, 32)
-          v.f = self.bool()
+          f5 = self.bool()
         }
         228 -> {
           seen0 = self.once(seen0, 64)
-          v.g = self.double()
+          f6 = self.double()
         }
         264 -> {
           seen0 = self.once(seen0, 128)
           let n1 = self.i32()
-          v.h = status_from_number(n1)
+          f7 = status_from_number(n1)
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopManyArgs(a: f0, b: f1, c: f2, d: f3, e: f4, f: f5, g: f6, h: f7)
   }
 
   var fn read_shop_thrift_shop_many_result(self) -> ShopManyResult! {
     let was = self.open(32)
-    var v = ShopManyResult()
+    var f0: List[Status]? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2012,18 +2004,19 @@ extend thrift.Reader {
             let x1 = status_from_number(n2)
             v1.push(x1)
           }
-          v.success = v1
+          f0 = v1
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopManyResult(success: f0)
   }
 
   var fn read_shop_thrift_shop_type_args(self) -> ShopTypeArgs! {
     let was = self.open(48)
-    var v = ShopTypeArgs()
+    var f0: String = ""
+    var f1: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2031,22 +2024,22 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.match = self.string()
+          f0 = self.string()
         }
         75 -> {
           seen0 = self.once(seen0, 2)
-          v.w = self.string()
+          f1 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopTypeArgs(match: f0, w: f1)
   }
 
   var fn read_shop_thrift_shop_type_result(self) -> ShopTypeResult! {
     let was = self.open(32)
-    var v = ShopTypeResult()
+    var f0: String? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2054,12 +2047,12 @@ extend thrift.Reader {
         0 -> break
         11 -> {
           seen0 = self.once(seen0, 1)
-          v.success = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    ShopTypeResult(success: f0)
   }
 }

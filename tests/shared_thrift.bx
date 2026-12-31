@@ -247,7 +247,8 @@ extend thrift.Writer {
 extend thrift.Reader {
   var fn read_shared_thrift_money(self) -> Money! {
     let was = self.open(48)
-    var v = Money()
+    var f0: Int = 0
+    var f1: String = "CAD"
     var seen0 = 0
     while true {
       let f = self.field()
@@ -255,22 +256,23 @@ extend thrift.Reader {
         0 -> break
         42 -> {
           seen0 = self.once(seen0, 1)
-          v.amount = self.i64()
+          f0 = self.i64()
         }
         75 -> {
           seen0 = self.once(seen0, 2)
-          v.currency = self.string()
+          f1 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Money(amount: f0, currency: f1)
   }
 
   var fn read_shared_thrift_closed(self) -> Closed_! {
     let was = self.open(48)
-    var v = Closed_()
+    var f0: String = ""
+    var f1: Int = 0
     var seen0 = 0
     while true {
       let f = self.field()
@@ -278,22 +280,22 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.message = self.string()
+          f0 = self.string()
         }
         72 -> {
           seen0 = self.once(seen0, 2)
-          v.opens_at = self.i32()
+          f1 = self.i32()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Closed_(message: f0, opens_at: f1)
   }
 
   var fn read_shared_thrift_health_ping_args(self) -> HealthPingArgs! {
     let was = self.open(32)
-    var v = HealthPingArgs()
+    var f0: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -301,18 +303,18 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.word = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    HealthPingArgs(word: f0)
   }
 
   var fn read_shared_thrift_health_ping_result(self) -> HealthPingResult! {
     let was = self.open(32)
-    var v = HealthPingResult()
+    var f0: String? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -320,12 +322,12 @@ extend thrift.Reader {
         0 -> break
         11 -> {
           seen0 = self.once(seen0, 1)
-          v.success = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    HealthPingResult(success: f0)
   }
 }

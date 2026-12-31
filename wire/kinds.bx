@@ -39,8 +39,11 @@ let NAMES = ["", "", "tf", "i8", "dbl", "", "i16", "", "i32", "", "i64", "str", 
 // The fewest bytes that a value takes in the binary protocol.
 let SMALLEST = [0, 0, 1, 1, 8, 0, 2, 0, 4, 0, 8, 4, 1, 6, 5, 5, 16]
 
+// A bit for each kind that there is: 2, 3, 4, 6, 8, 10 to 16.
+let KNOWN = 130396
+
 fn known(kind: Int) -> Bool {
-  kind >= 0 and kind <= UUID and NAMES[kind] != ""
+  kind >= 0 and kind <= UUID and KNOWN >> kind & 1 == 1
 }
 
 // A kind's name for a message: "i32", "a struct".

@@ -1567,7 +1567,7 @@ extend thrift.Writer {
 extend thrift.Reader {
   var fn read_odd_things_old(self) -> Old! {
     let was = self.open(32)
-    var v = Old()
+    var f0: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1575,18 +1575,20 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.id = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Old(id: f0)
   }
 
   var fn read_odd_things_keys(self) -> Keys! {
     let was = self.open(64)
-    var v = Keys()
+    var f0: List[thrift.Entry[Old, Int]] = []
+    var f1: List[thrift.Entry[List[Int], Int]] = []
+    var f2: List[thrift.Entry[Map[Int, Int], Int]] = []
     var seen0 = 0
     while true {
       let f = self.field()
@@ -1595,7 +1597,6 @@ extend thrift.Reader {
         45 -> {
           seen0 = self.once(seen0, 1)
           let n1 = self.map(12, 8)
-          var v1: List[thrift.Entry[Old, Int]] = []
           var had1: Map[String, Int] = {}
           for _ in 0..n1 {
             let at1 = self.position()
@@ -1603,19 +1604,17 @@ extend thrift.Reader {
             let key1 = self.since(at1)?
             let x1 = self.i32()
             match had1[key1] {
-              some(i) -> v1[i] = thrift.Entry(k1, x1)
+              some(i) -> f0[i] = thrift.Entry(k1, x1)
               none -> {
-                had1[key1] = v1.len()
-                v1.push(thrift.Entry(k1, x1))
+                had1[key1] = f0.len()
+                f0.push(thrift.Entry(k1, x1))
               }
             }
           }
-          v.structs = v1
         }
         77 -> {
           seen0 = self.once(seen0, 2)
           let n2 = self.map(15, 8)
-          var v2: List[thrift.Entry[List[Int], Int]] = []
           var had2: Map[String, Int] = {}
           for _ in 0..n2 {
             let at2 = self.position()
@@ -1629,19 +1628,17 @@ extend thrift.Reader {
             let key2 = self.since(at2)?
             let x2 = self.i32()
             match had2[key2] {
-              some(i) -> v2[i] = thrift.Entry(k2, x2)
+              some(i) -> f1[i] = thrift.Entry(k2, x2)
               none -> {
-                had2[key2] = v2.len()
-                v2.push(thrift.Entry(k2, x2))
+                had2[key2] = f1.len()
+                f1.push(thrift.Entry(k2, x2))
               }
             }
           }
-          v.lists = v2
         }
         109 -> {
           seen0 = self.once(seen0, 4)
           let n4 = self.map(13, 8)
-          var v4: List[thrift.Entry[Map[Int, Int], Int]] = []
           var had4: Map[String, Int] = {}
           for _ in 0..n4 {
             let at4 = self.position()
@@ -1656,20 +1653,19 @@ extend thrift.Reader {
             let key4 = self.since(at4)?
             let x4 = self.i32()
             match had4[key4] {
-              some(i) -> v4[i] = thrift.Entry(k4, x4)
+              some(i) -> f2[i] = thrift.Entry(k4, x4)
               none -> {
-                had4[key4] = v4.len()
-                v4.push(thrift.Entry(k4, x4))
+                had4[key4] = f2.len()
+                f2.push(thrift.Entry(k4, x4))
               }
             }
           }
-          v.maps = v4
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Keys(structs: f0, lists: f1, maps: f2)
   }
 
   var fn read_odd_things_many(self) -> Many! {
@@ -2047,7 +2043,11 @@ extend thrift.Reader {
 
   var fn read_odd_things_photo(self) -> Photo! {
     let was = self.open(96)
-    var v = Photo()
+    var f0: Bytes = "none".to_bytes()
+    var f1: Size? = none
+    var f2: Size? = Size(wide: 1)
+    var f3: List[Choice] = [ChoiceTwo, ChoiceFour]
+    var f4: Later? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2055,15 +2055,15 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.data = self.binary()
+          f0 = self.binary()
         }
         76 -> {
           seen0 = self.once(seen0, 2)
-          v.size = self.read_odd_things_size()
+          f1 = self.read_odd_things_size()
         }
         108 -> {
           seen0 = self.once(seen0, 4)
-          v.shape = self.read_odd_things_size()
+          f2 = self.read_odd_things_size()
         }
         143 -> {
           seen0 = self.once(seen0, 8)
@@ -2074,18 +2074,18 @@ extend thrift.Reader {
             let x1 = choice_from_number(n2)
             v1.push(x1)
           }
-          v.choices = v1
+          f3 = v1
         }
         168 -> {
           seen0 = self.once(seen0, 16)
           let n3 = self.i32()
-          v.later = later_from_number(n3)
+          f4 = later_from_number(n3)
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Photo(data: f0, size: f1, shape: f2, choices: f3, later: f4)
   }
 
   var fn read_odd_things_size(self) -> Size! {
@@ -2117,7 +2117,14 @@ extend thrift.Reader {
 
   var fn read_odd_things_error(self) -> Error_! {
     let was = self.open(144)
-    var v = Error_()
+    var f0: String = ""
+    var f1: String = ""
+    var f2: String = ""
+    var f3: String = ""
+    var f4: String = ""
+    var f5: String = ""
+    var f6: String = ""
+    var f7: Int = 0
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2125,41 +2132,41 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.encode_ = self.string()
+          f0 = self.string()
         }
         75 -> {
           seen0 = self.once(seen0, 2)
-          v.json_ = self.string()
+          f1 = self.string()
         }
         107 -> {
           seen0 = self.once(seen0, 4)
-          v.failure_ = self.string()
+          f2 = self.string()
         }
         139 -> {
           seen0 = self.once(seen0, 8)
-          v.foo_bar = self.string()
+          f3 = self.string()
         }
         171 -> {
           seen0 = self.once(seen0, 16)
-          v.foo_bar_ = self.string()
+          f4 = self.string()
         }
         203 -> {
           seen0 = self.once(seen0, 32)
-          v.if = self.string()
+          f5 = self.string()
         }
         235 -> {
           seen0 = self.once(seen0, 64)
-          v.hidden = self.string()
+          f6 = self.string()
         }
         264 -> {
           seen0 = self.once(seen0, 128)
-          v.http_status = self.i32()
+          f7 = self.i32()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Error_(encode_: f0, json_: f1, failure_: f2, foo_bar: f3, foo_bar_: f4, if: f5, hidden: f6, http_status: f7)
   }
 
   var fn read_odd_things_match(self) -> Match! {
@@ -2207,7 +2214,9 @@ extend thrift.Reader {
 
   var fn read_odd_things_tree(self) -> Tree! {
     let was = self.open(64)
-    var v = Tree()
+    var f0: Tree? = none
+    var f1: Tree? = none
+    var f2: Int = 0
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2215,26 +2224,25 @@ extend thrift.Reader {
         0 -> break
         44 -> {
           seen0 = self.once(seen0, 1)
-          v.left = self.read_odd_things_tree()
+          f0 = self.read_odd_things_tree()
         }
         76 -> {
           seen0 = self.once(seen0, 2)
-          v.right = self.read_odd_things_tree()
+          f1 = self.read_odd_things_tree()
         }
         104 -> {
           seen0 = self.once(seen0, 4)
-          v.leaf = self.i32()
+          f2 = self.i32()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Tree(left: f0, right: f1, leaf: f2)
   }
 
   var fn read_odd_things_failed(self) -> Failed_! {
     let was = self.open(16)
-    var v = Failed_()
     while true {
       let f = self.field()
       match f {
@@ -2243,12 +2251,13 @@ extend thrift.Reader {
       }
     }
     self.close(was)
-    v
+    Failed_()
   }
 
   var fn read_odd_things_unusual(self) -> Unusual! {
     let was = self.open(48)
-    var v = Unusual()
+    var f0: Int = 0
+    var f1: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2256,17 +2265,17 @@ extend thrift.Reader {
         0 -> break
         40 -> {
           seen0 = self.once(seen0, 1)
-          v.message = self.i32()
+          f0 = self.i32()
         }
         75 -> {
           seen0 = self.once(seen0, 2)
-          v.why = self.string()
+          f1 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    Unusual(message: f0, why: f1)
   }
 
   var fn read_odd_things_odd_client_args(self) -> OddClientArgs! {
@@ -2330,7 +2339,7 @@ extend thrift.Reader {
 
   var fn read_odd_things_odd_client_result(self) -> OddClientResult! {
     let was = self.open(32)
-    var v = OddClientResult()
+    var f0: String? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2338,18 +2347,17 @@ extend thrift.Reader {
         0 -> break
         11 -> {
           seen0 = self.once(seen0, 1)
-          v.success = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    OddClientResult(success: f0)
   }
 
   var fn read_odd_things_odd_nothing_args(self) -> OddNothingArgs! {
     let was = self.open(16)
-    var v = OddNothingArgs()
     while true {
       let f = self.field()
       match f {
@@ -2358,12 +2366,13 @@ extend thrift.Reader {
       }
     }
     self.close(was)
-    v
+    OddNothingArgs()
   }
 
   var fn read_odd_things_odd_nothing_result(self) -> OddNothingResult! {
     let was = self.open(48)
-    var v = OddNothingResult()
+    var f0: Failed_? = none
+    var f1: Unusual? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2371,22 +2380,22 @@ extend thrift.Reader {
         0 -> break
         44 -> {
           seen0 = self.once(seen0, 1)
-          v.failure0 = self.read_odd_things_failed()
+          f0 = self.read_odd_things_failed()
         }
         76 -> {
           seen0 = self.once(seen0, 2)
-          v.failure1 = self.read_odd_things_unusual()
+          f1 = self.read_odd_things_unusual()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    OddNothingResult(failure0: f0, failure1: f1)
   }
 
   var fn read_odd_things_odd_fn_args(self) -> OddFnArgs! {
     let was = self.open(32)
-    var v = OddFnArgs()
+    var f0: String = ""
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2394,18 +2403,18 @@ extend thrift.Reader {
         0 -> break
         43 -> {
           seen0 = self.once(seen0, 1)
-          v.c = self.string()
+          f0 = self.string()
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    OddFnArgs(c: f0)
   }
 
   var fn read_odd_things_odd_fn_result(self) -> OddFnResult! {
     let was = self.open(32)
-    var v = OddFnResult()
+    var f0: Map[String, List[Tree]]? = none
     var seen0 = 0
     while true {
       let f = self.field()
@@ -2426,12 +2435,12 @@ extend thrift.Reader {
             let x1 = v2
             v1[k1] = x1
           }
-          v.success = v1
+          f0 = v1
         }
         _ -> self.skip(f)
       }
     }
     self.close(was)
-    v
+    OddFnResult(success: f0)
   }
 }

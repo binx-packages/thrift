@@ -180,8 +180,9 @@ type Reader {
   var fn string(self) -> String! {
     let n = self.size()
     self.take(n + 32)
-    self.at += n
-    match self.data.slice(self.at - n, self.at).to_string() {
+    let from = self.at
+    self.at = from + n
+    match self.data.slice(from, from + n).to_string() {
       some(s) -> s
       none -> return self.wrong("a string that isn't UTF-8 (a field for any bytes is `binary` in the .thrift file)")
     }

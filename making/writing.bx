@@ -14,6 +14,8 @@ type Code {
   indent: Int = 0
   // Numbers the variables, so that no two in a function are the same.
   count: Int = 0
+  // The variable that the next list or map is read into; "" for a new one.
+  into: String = ""
 
   // ------------------------------------------------------------ lines
 
@@ -190,18 +192,18 @@ type Code {
       ListShape(of) -> {
         let n = self.next()
         self.line("let n{n} = self.list({kind_of(of)})")
-        self.line("var v{n}: {self.type_text(shape)} = []")
+        let v = self.holder(n, shape, "[]")
         self.begin("for _ in 0..n{n}")
         let x = self.get(of, true)
         self.line("let x{n} = {x}")
-        self.line("v{n}.push(x{n})")
+        self.line("{v}.push(x{n})")
         self.end()
-        "v{n}"
+        v
       }
       SetShape(of) -> {
         let n = self.next()
         self.line("let n{n} = self.set({kind_of(of)})")
-        self.line("var v{n}: {self.type_text(shape)} = []")
+        let v = self.holder(n, shape, "[]")
         self.line("var had{n}: Map[String, Bool] = \{}")
         self.begin("for _ in 0..n{n}")
         self.line("let at{n} = self.position()")
@@ -210,20 +212,32 @@ type Code {
         self.line("let key{n} = self.since(at{n})?")
         self.begin("if not had{n}.has(key{n})")
         self.line("had{n}[key{n}] = true")
-        self.line("v{n}.push(x{n})")
+        self.line("{v}.push(x{n})")
         self.end()
         self.end()
-        "v{n}"
+        v
       }
       MapShape(key, of) -> self.get_map(shape, key, of)
     }
+  }
+
+  // Where a list or a map is put together: a variable of its own, or the
+  // field's (`into`) when that is still empty.
+  private var fn holder(self, n: Int, shape: Shape, empty: String) -> String {
+    let place = self.into
+    self.into = ""
+    if place != "" {
+      return place
+    }
+    self.line("var v{n}: {self.type_text(shape)} = {empty}")
+    "v{n}"
   }
 
   private var fn get_map(self, whole: Shape, key: Shape, of: Shape) -> String {
     let n = self.next()
     let plain = self.plain_key(key)
     self.line("let n{n} = self.map({kind_of(key)}, {kind_of(of)})")
-    self.line("var v{n}: {self.type_text(whole)} = {plain ? "\{}" : "[]"}")
+    let v = self.holder(n, whole, plain ? "\{}" : "[]")
     if not plain {
       self.line("var had{n}: Map[String, Int] = \{}")
     }
@@ -245,18 +259,18 @@ type Code {
 
     // The same key again: the last one counts.
     if plain {
-      self.line("v{n}[k{n}] = x{n}")
+      self.line("{v}[k{n}] = x{n}")
     } else {
       self.begin("match had{n}[key{n}]")
-      self.line("some(i) -> v{n}[i] = thrift.Entry(k{n}, x{n})")
+      self.line("some(i) -> {v}[i] = thrift.Entry(k{n}, x{n})")
       self.begin("none ->")
-      self.line("had{n}[key{n}] = v{n}.len()")
-      self.line("v{n}.push(thrift.Entry(k{n}, x{n}))")
+      self.line("had{n}[key{n}] = {v}.len()")
+      self.line("{v}.push(thrift.Entry(k{n}, x{n}))")
       self.end()
       self.end()
     }
     self.end()
-    "v{n}"
+    v
   }
 }
 

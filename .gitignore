@@ -1,2 +1,3 @@
 /interop/go/go
-/bench/target
+/bench/.bin
+/bench/rust/target
