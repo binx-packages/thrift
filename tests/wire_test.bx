@@ -1,0 +1,328 @@
+/*
+  Values, one by one: the examples of Thrift's own documents
+  (doc/specs/thrift-binary-protocol.md, thrift-compact-protocol.md), and
+  each way in which bytes can be wrong.
+*/
+
+import shared_thrift
+import shop_thrift.{Everything, Line, Order}
+import thrift
+import values.{from_hex, kind}
+import wire.reader.{open_message}
+
+fn read(hex: String, protocol: thrift.Protocol) -> thrift.Reader! {
+  thrift.reader(from_hex(hex), protocol)
+}
+
+fn message(e: Error) -> String {
+  assert_eq(kind(e), "Invalid")
+  e.message.replace("thrift: ", "")
+}
+
+// ================================================================ the documents' examples
+
+fn test_the_compact_numbers_of_the_document() -> ! {
+  // "50399 is C1 DF 0E... as an unsigned varint E4 E0 03"
+  let numbers = [0, -1, 1, -2, 2, 25199, 2147483647, -2147483648]
+  let wanted = ["00", "01", "02", "03", "04", "de8903", "feffffff0f", "ffffffff0f"]
+  for i, n in numbers {
+    var w = thrift.writer("compact")
+    w.i32(n)
+    assert_eq(w.done()?.hex(), wanted[i])
+    var r = read(wanted[i], "compact")
+    assert_eq(r.i32()?, n)
+  }
+  // The smallest i64 takes ten bytes.
+  var w = thrift.writer("compact")
+  w.i64(-9223372036854775807 - 1)
+  assert_eq(w.done()?.hex(), "ffffffffffffffffff01")
+  var r = read("ffffffffffffffffff01", "compact")
+  assert_eq(r.i64()?, -9223372036854775807 - 1)
+}
+
+fn test_the_uuid_of_the_document() -> ! {
+  let id = "00112233-4455-6677-8899-aabbccddeeff"
+  for p in [thrift.Binary, thrift.Compact] {
+    var w = thrift.writer(p)
+    w.uuid(id)
+    w.uuid("")
+    w.uuid(id.upper())
+    let hex = "00112233445566778899aabbccddeeff"
+    assert_eq(w.done()?.hex(), "{hex}{"00".repeat(16)}{hex}")
+  }
+}
+
+fn test_long_steps_between_compact_fields() -> ! {
+  // Fields 1, 16 (15 above it, short), 32 (16 above, long) and 5 (back).
+  let bytes = "15 02  f5 04  05 40 06  05 0a 08  00"
+  var r = read(bytes, "compact")
+  let was = r.open(0)
+  var got: List[Int] = []
+  while true {
+    let f = r.field()
+    if f == 0 {
+      break
+    }
+    got.push(f >> 5)
+    let n = r.i32()
+    got.push(n)
+  }
+  r.close(was)
+  r.finish()
+  assert_eq(got, [1, 1, 16, 2, 32, 3, 5, 4])
+
+  var w = thrift.writer("compact")
+  let before = w.open()
+  for i, id in [1, 16, 32, 5] {
+    w.field(8, id, "")
+    w.i32(i + 1)
+  }
+  w.close(before)
+  assert_eq(w.done()?.hex(), bytes.replace(" ", ""))
+}
+
+// ================================================================ messages
+
+fn test_messages_have_the_official_bytes() -> ! {
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    for sort in [1, 4] {
+      let wanted = values.golden("message {sort}", p.text())
+      var w = thrift.writer(p)
+      w.envelope("getOrder", sort, 1437)
+      w.write_shared_thrift_money(shared_thrift.Money(7))
+      assert_eq(w.done()?.hex(), wanted.hex())
+
+      let got = open_message(wanted, p, thrift.Limits())
+      assert_eq(got.envelope.name, "getOrder")
+      assert_eq(got.envelope.sort, sort)
+      assert_eq(got.envelope.sequence, 1437)
+      var r = got.reader
+      assert_eq(r.read_shared_thrift_money()?, shared_thrift.Money(7))
+      r.finish()
+    }
+  }
+}
+
+fn test_a_message_number_below_zero() -> ! {
+  for p in [thrift.Binary, thrift.Compact, thrift.Json, thrift.OldBinary] {
+    var w = thrift.writer(p)
+    w.envelope("a", 1, -5)
+    w.write_shared_thrift_money(shared_thrift.Money(7))
+    let e = open_message(w.done()?, p, thrift.Limits())?.envelope
+    assert_eq(e.sequence, -5)
+    assert_eq(e.name, "a")
+    assert_eq(e.sort, 1)
+  }
+}
+
+fn test_messages_that_are_not() {
+  let long = "61".repeat(1025)
+  let cases = [
+    ["binary", "8001", "the message is cut short, at byte 2"],
+    ["binary", "8002000100000001 61 00000001", "a message of another version of the binary protocol, or in another protocol, at byte 0"],
+    ["binary", "00000001 61 01 00000005 00", "a message without a version, as before 2008 (allow it with the protocol \"old binary\")"],
+    ["binary", "80010001 00000401 {long} 00000001 00", "a method's name of 1025 bytes, at byte 1033"],
+    ["binary", "80010001 7fffffff 61", "a value of 2147483647 bytes where 1 are left, at byte 8"],
+    ["compact", "82220100", "a message that isn't in the compact protocol, version 1, at byte 0"],
+    ["compact", "81210100", "a message that isn't in the compact protocol, version 1, at byte 0"],
+    ["json", "5b322c", "JSON of version 2, not 1"],
+    ["json", "5b312c22 {long} 222c312c312c7b7d5d", "a method's name of 1025 bytes"],
+  ]
+  for c in cases {
+    match open_message(from_hex(c[1]), thrift.Protocol.from(c[0]) catch _ { thrift.Binary }, thrift.Limits()) {
+      ok(_) -> assert(false, c[2])
+      err(e) -> assert_eq(message(e), c[2])
+    }
+  }
+}
+
+// ================================================================ reading a struct
+
+fn refused(hex: String, protocol: thrift.Protocol) -> String {
+  match shop_thrift.decode_line_as(from_hex(hex), protocol) {
+    ok(l) -> "nothing: {l.item}"
+    err(e) -> message(e)
+  }
+}
+
+fn test_bytes_that_are_no_struct() {
+  let cases = [
+    // binary: the item is field 1, a string (0b).
+    ["binary", "", "the message is cut short, at byte 0"],
+    ["binary", "0b", "the message is cut short, at byte 1"],
+    ["binary", "0b0001", "the message is cut short, at byte 3"],
+    ["binary", "0b0001 00000002 61", "a value of 2 bytes where 1 are left, at byte 7"],
+    ["binary", "0b0001 ffffffff", "a value of -1 bytes where 0 are left, at byte 7"],
+    ["binary", "0b0001 00000001 ff 00", "a string that isn't UTF-8 (a field for any bytes is `binary` in the .thrift file), at byte 8"],
+    ["binary", "0b0001 00000001 61", "the message is cut short, at byte 8"],
+    ["binary", "0b0001 00000001 61 00 00", "1 bytes more than the message has, at byte 9"],
+    ["binary", "00", "Line has no item, which is required"],
+    ["binary", "05000100", "a field of kind 5, which Thrift doesn't have, at byte 1"],
+    ["binary", "11000100", "a field of kind 17, which Thrift doesn't have, at byte 1"],
+    ["binary", "0b0001 00000001 61 0b0001 00000001 62 00", "a field that comes twice in its struct, at byte 11"],
+    // A list of strings that has something else in it.
+    ["binary", "0f0004 08 00000001 00000005 00", "a list of i32 where string is expected, at byte 8"],
+    ["compact", "10", "a field of kind 0, which the compact protocol doesn't have, at byte 1"],
+    ["compact", "1e", "a field of kind 14, which the compact protocol doesn't have, at byte 1"],
+    ["compact", "18 ff", "the message is cut short, at byte 2"],
+    ["compact", "18 ffffffffffffffffff7f", "a number longer than 64 bits, at byte 11"],
+    ["compact", "18 ffffffffffffffffffff", "a number longer than 64 bits, at byte 11"],
+    ["compact", "08 80808008 01 61", "a field with the number 8388608, at byte 5"],
+    ["compact", "25 feffffff1f", "4294967295 in an i32, at byte 6"],
+  ]
+  for c in cases {
+    assert_eq(refused(c[1], thrift.Protocol.from(c[0]) catch _ { thrift.Binary }), c[2])
+  }
+}
+
+fn test_small_numbers_have_their_size() {
+  // field 14 is an i16; field 13 an i8, one byte in every protocol.
+  match shop_thrift.decode_order_as(from_hex("e4 feff07 00"), "compact") {
+    ok(_) -> assert(false, "too large")
+    err(e) -> assert_eq(message(e), "65535 in an i16, at byte 4")
+  }
+}
+
+fn test_bools_are_one_or_zero() -> ! {
+  // binary: 1 and 0 only.
+  match shop_thrift.decode_order(from_hex("020007 02 00")) {
+    ok(_) -> assert(false, "2 is no bool")
+    err(e) -> assert_eq(message(e), "a bool that is 2, at byte 4")
+  }
+  // compact: older libraries write a list's false as 0, newer ones as 2.
+  let e = shop_thrift.decode_everything_as(from_hex("19 19 31 01 00 02 00"), "compact")
+  assert_eq(e.flags, [[true, false, false]])
+}
+
+fn test_another_protocol_is_not_read_as_this_one() {
+  match thrift.reader("\{}".to_bytes(), "simple json") {
+    ok(_) -> assert(false, "simple JSON can't be read")
+    err(e) -> assert(message(e).starts_with("simple JSON is only for writing"), e.message)
+  }
+}
+
+// ================================================================ what the program doesn't know
+
+fn test_newer_fields_are_passed_over() -> ! {
+  // An Order as somebody sees it who knows only two fields of it, one of
+  // them of another kind (the status is an i32 there, a string here).
+  let o = values.order()
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    let old = shop_thrift.decode_old_order_as(o.encode_as(p)?, p)
+    assert_eq(old, shop_thrift.OldOrder())
+    let all = values.everything(p != thrift.Json)
+    assert_eq(shop_thrift.decode_old_order_as(all.encode_as(p)?, p)?, shop_thrift.OldOrder())
+  }
+}
+
+fn test_unknown_enums_and_unions() -> ! {
+  // A number that the enum doesn't have is kept, and written again.
+  let o = Order(values.ORDER_ID, status: shop_thrift.StatusUnlisted(42))
+  let back = shop_thrift.decode_order(o.encode()?)
+  assert_eq(back.status.number(), 42)
+  assert_eq(back.status.name(), "42")
+
+  // A union's unknown field can be read, but not written.
+  let p = shop_thrift.decode_payment(from_hex("080009 00000001 00"))
+  assert_eq(p, shop_thrift.PaymentUnlisted(9))
+  match p.encode() {
+    ok(_) -> assert(false, "it can't be written")
+    err(e) -> assert_eq(message(e), "Payment: this program doesn't know its field 9")
+  }
+  for hex in ["00", "0a0001 0000000000000001 0b0002 00000001 61 00"] {
+    match shop_thrift.decode_payment(from_hex(hex)) {
+      ok(_) -> assert(false, "a union has one field")
+      err(e) -> assert(e.message.contains("a union has one"), e.message)
+    }
+  }
+}
+
+fn test_unknown_kinds_are_not_skipped() {
+  // Field 9 is unknown to Line: a list and a map of kinds that don't exist.
+  let cases = [
+    ["binary", "0f0009 07 00000001 00", "a list of kind 7, which Thrift doesn't have, at byte 8"],
+    ["binary", "0d0009 07 0b 00000001 00", "a map from kind 7, which Thrift doesn't have to string, at byte 9"],
+    ["compact", "99 1e 00", "a list of kind 1, which Thrift doesn't have, at byte 2"],
+    ["compact", "9b 01 e8 00", "a map from kind 1, which Thrift doesn't have to string, at byte 3"],
+  ]
+  for c in cases {
+    assert_eq(refused(c[1], thrift.Protocol.from(c[0]) catch _ { thrift.Binary }), c[2])
+  }
+}
+
+fn test_empty_containers_of_any_kind() -> ! {
+  // Some libraries write kind 0 for an empty list or map.
+  let l = shop_thrift.decode_line(from_hex("0b0001 00000001 61 0f0004 00 00000000 0f0009 00 00000000 0d000a 00 00 00000000 00"))
+  assert_eq(l.item, "a")
+  assert_eq(l.notes, [])
+}
+
+// ================================================================ sets and maps
+
+fn test_the_same_value_twice() -> ! {
+  // Read: a set keeps one, a map the last.
+  let coins = "0c 00000002 0a0001 0000000000000005 00 0a0001 0000000000000005 00"
+  let e = shop_thrift.decode_everything(from_hex("0e0016 {coins} 00"))
+  assert_eq(e.coins, [shared_thrift.Money(5)])
+  let o = shop_thrift.decode_order(from_hex("100001 {"00".repeat(16)} 0d0011 0c 08 00000002 0a0001 0000000000000005 00 00000001 0a0001 0000000000000005 00 00000002 00"))
+  assert_eq(o.change, [thrift.Entry(shared_thrift.Money(5), 2)])
+
+  // Written: it's the program's own mistake.
+  let twice = shared_thrift.Money(5)
+  let sets = Everything(coins: [twice, twice])
+  match sets.encode() {
+    ok(_) -> assert(false, "twice")
+    err(x) -> assert_eq(message(x), "currency: a set or a map has the same value twice")
+  }
+  let maps = Order(values.ORDER_ID, change: [thrift.Entry(twice, 1), thrift.Entry(twice, 2)])
+  match maps.encode() {
+    ok(_) -> assert(false, "twice")
+    err(x) -> assert_eq(message(x), "currency: a set or a map has the same value twice")
+  }
+}
+
+// ================================================================ writing
+
+fn test_values_that_do_not_fit() {
+  let o = Order(values.ORDER_ID)
+  var tiny = o
+  tiny.tiny = 128
+  var small = o
+  small.small = -32769
+  var id = o
+  id.id = "550e8400"
+  var both = small
+  both.tiny = 200
+  let cases = {
+    "tiny: 128 doesn't fit in an i8": tiny,
+    "small: -32769 doesn't fit in an i16": small,
+    "id: \"550e8400\" isn't a uuid (550e8400-e29b-41d4-a716-446655440000)": id,
+    "tiny: 200 doesn't fit in an i8": both,
+  }
+  for wanted, order in cases {
+    match order.encode_as("compact") {
+      ok(_) -> assert(false, wanted)
+      err(e) -> assert_eq(message(e), wanted)
+    }
+  }
+  match Line("a", 2147483648).encode() {
+    ok(_) -> assert(false, "too large")
+    err(e) -> assert_eq(message(e), "cents: 2147483648 doesn't fit in an i32")
+  }
+  var w = thrift.writer("json")
+  match w.done() {
+    ok(_) -> assert(false, "nothing")
+    err(e) -> assert_eq(message(e), "nothing was written")
+  }
+}
+
+fn test_texts_that_are_no_uuid() {
+  for text in ["550e8400-e29b-41d4-a716-44665544000g", "550e8400_e29b-41d4-a716-446655440000", "550e8400-e29b-41d4-a716-446655440/00"] {
+    var w = thrift.writer("binary")
+    w.uuid(text)
+    match w.done() {
+      ok(_) -> assert(false, text)
+      err(e) -> assert(message(e).contains("isn't a uuid"), e.message)
+    }
+  }
+}

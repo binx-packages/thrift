@@ -1,0 +1,223 @@
+/*
+  What a stranger can send in one message: sizes that lie, nesting without
+  end, small messages that become large values.
+*/
+
+import shop_thrift.{Everything}
+import thrift
+import time
+import values.{from_hex, kind}
+import wire.walk.{walk}
+
+private fn limit(e: Error) -> String {
+  assert_eq(kind(e), "Invalid")
+  e.fields["limit"] ?? e.message
+}
+
+private fn read(data: Bytes, protocol: thrift.Protocol, limits: thrift.Limits) -> Everything! {
+  shop_thrift.read_everything(thrift.reader_with(data, protocol, limits)?)
+}
+
+// ================================================================ sizes that lie
+
+fn test_a_list_of_two_billion_values_in_ten_bytes() -> ! {
+  // Field 7: a set of i32; 20: a map; 21: a list of binary.
+  let cases = {
+    "binary": ["0e0007 08 7fffffff 00", "0d0014 10 04 7fffffff 00", "0f0015 0b 7fffffff 00", "0f0015 0b ffffffff 00", "0f0063 0c 7fffffff 00", "0d0063 02 02 7fffffff 00"],
+    "compact": ["7a f5 ffffffff07 00", "0b 28 ffffffff07 d7 00", "09 2a f8 ffffffff07 00", "09 2a f8 ffffffffffffffffff01 00", "09 c601 fc ffffffff07 00"],
+  }
+  for name, all in cases {
+    for hex in all {
+      let started = time.now_ms()
+      match read(from_hex(hex), thrift.Protocol.from(name)?, thrift.Limits()) {
+        ok(_) -> assert(false, hex)
+        err(e) -> assert(e.message.contains("values in the"), "{hex}: {e.message}")
+      }
+      assert(time.now_ms() - started < 200, "it took too long")
+    }
+  }
+}
+
+fn test_a_text_longer_than_its_message() -> ! {
+  for hex in ["0b0002 7fffffff 61", "0b0063 7fffffff 61", "0b0002 80000000 61"] {
+    match shop_thrift.decode_line(from_hex(hex)) {
+      ok(_) -> assert(false, hex)
+      err(e) -> assert(e.message.contains("bytes where 1 are left"), e.message)
+    }
+  }
+}
+
+// ================================================================ nesting
+
+// `n` structs, each in field 8 of the one before.
+private fn nested(n: Int, protocol: thrift.Protocol) -> Bytes {
+  match protocol {
+    Binary -> from_hex("{"0c0008".repeat(n)}{"00".repeat(n + 1)}")
+    Compact -> from_hex("{"8c".repeat(n)}{"00".repeat(n + 1)}")
+    _ -> "{'{"8":{"rec":'.repeat(n)}\{\}{"}}".repeat(n)}".to_bytes()
+  }
+}
+
+fn test_nesting_has_a_limit() -> ! {
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    let _ = read(nested(63, p), p, thrift.Limits())
+    for n in [64, 100_000] {
+      match read(nested(n, p), p, thrift.Limits()) {
+        ok(_) -> assert(false, "too deep")
+        err(e) -> assert_eq(limit(e), "max_depth")
+      }
+    }
+    let _ = read(nested(200, p), p, thrift.Limits(max_depth: 300))
+  }
+}
+
+fn test_nesting_in_a_field_that_nobody_knows() -> ! {
+  // Lists in lists, maps in maps, in field 99.
+  let lists = "0f0063 {"0f00000001".repeat(100_000)}"
+  let maps = "0d0063 {"080d00000001 00000001".repeat(100_000)}"
+  let compact = "09 c601 {"19".repeat(100_000)}"
+  for c in [[lists, "binary"], [maps, "binary"], [compact, "compact"]] {
+    match read(from_hex(c[0]), thrift.Protocol.from(c[1])?, thrift.Limits()) {
+      ok(_) -> assert(false, "too deep")
+      err(e) -> assert_eq(limit(e), "max_depth")
+    }
+  }
+  let json = "\{\"99\":\{\"lst\":{"[\"lst\",1,".repeat(100_000)}"
+  match read(json.to_bytes(), "json", thrift.Limits()) {
+    ok(_) -> assert(false, "too deep")
+    err(e) -> assert_eq(limit(e), "max_depth")
+  }
+}
+
+// ================================================================ memory
+
+fn test_small_values_that_take_much_memory() -> ! {
+  // An empty struct is one byte here, and more than a hundred in memory:
+  // 60,000 of them in field 22, a set of Money.
+  let many = from_hex("0f0006 0c 0000ea60 {"0a0001 0000000000000001 00".repeat(60_000)} 00")
+  let _ = read(many, "binary", thrift.Limits())
+  match read(many, "binary", thrift.Limits(max_memory: 1_000_000)) {
+    ok(_) -> assert(false, "too much memory")
+    err(e) -> assert_eq(limit(e), "max_memory")
+  }
+
+  // Empty lists of the compact protocol: one byte each.
+  let lists = from_hex("19 f9 c0843d {"01".repeat(1_000_000)} 00")
+  match read(lists, "compact", thrift.Limits(max_memory: 7_000_000)) {
+    ok(_) -> assert(false, "too much memory")
+    err(e) -> assert_eq(limit(e), "max_memory")
+  }
+
+  // JSON's bytes grow while they are read.
+  let json = "\{\"1\":\{\"lst\":[\"lst\",50000{",[\"tf\",0]".repeat(50_000)}]\}\}"
+  match read(json.to_bytes(), "json", thrift.Limits(max_memory: 100_000)) {
+    ok(_) -> assert(false, "too much memory")
+    err(e) -> assert_eq(limit(e), "max_memory")
+  }
+}
+
+fn test_a_set_is_not_slow() -> ! {
+  // Finding what comes twice costs the same for each value.
+  var e = Everything()
+  for i in 0..100_000 {
+    e.states.push(shop_thrift.StatusUnlisted(i + 100))
+  }
+  let data = e.encode()
+  let started = time.now_ms()
+  assert_eq(shop_thrift.decode_everything(data)?.states.len(), 100_000)
+  assert(time.now_ms() - started < 5_000, "{time.now_ms() - started} ms")
+}
+
+// ================================================================ settings
+
+fn test_a_limit_is_above_zero() {
+  let wrong = [
+    thrift.Limits(max_message: 0),
+    thrift.Limits(max_memory: 0),
+    thrift.Limits(max_depth: -1),
+    thrift.Limits(max_headers: 0),
+  ]
+  for l in wrong {
+    match thrift.reader_with(from_hex("00"), "binary", l) {
+      ok(_) -> assert(false, "a limit of 0")
+      err(e) -> assert(e.message.contains("a limit is below 1"), e.message)
+    }
+  }
+}
+
+// ================================================================ messages without a frame
+
+fn test_the_end_is_found_wherever_the_pieces_are_cut() -> ! {
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    for value in ["order", "everything"] {
+      var w = thrift.writer(p)
+      w.envelope("saveOrder", 1, 300)
+      if value == "order" {
+        w.write_shop_thrift_order(values.order()?)
+      } else {
+        w.write_shop_thrift_everything(values.everything(p != thrift.Json))
+      }
+      let whole = w.done()
+
+      // One byte at a time, with something else before it.
+      var data: List[Byte] = [9, 9, 9]
+      var look = walk(p, thrift.Limits(), 3)
+      for i in 0..whole.len() {
+        let there = look.look(data)
+        assert(not there, "it ended at {i} of {whole.len()}")
+        data.push(whole.byte(i))
+      }
+      // And the next message after it.
+      data.push(128)
+      let there = look.look(data)
+      assert(there, "the end wasn't found")
+      assert_eq(look.at, whole.len() + 3)
+    }
+  }
+}
+
+fn test_a_message_without_a_frame_has_limits() -> ! {
+  let begin = {"binary": "80010001 00000001 61 00000001", "compact": "8221 01 01 61"}
+  let cases = [
+    // A text, a list, a map that say too much.
+    ["binary", "0b0001 7fffffff", "max_message"],
+    ["binary", "0f0001 0b 7fffffff", "max_message"],
+    ["binary", "0d0001 0b 0b 7fffffff", "max_message"],
+    ["binary", "0f0001 0a 00ffffff", "max_message"],
+    ["binary", "0c0001".repeat(100), "max_depth"],
+    ["binary", "0b0001 80000000", "thrift: a size below 0, at byte 16"],
+    ["binary", "070001 00", "thrift: a value of kind 7, which Thrift doesn't have, at byte 16"],
+    ["binary", "0f0001 07 00000001", "thrift: a list of a kind that Thrift doesn't have, at byte 21"],
+    ["binary", "0d0001 07 0b 00000001", "thrift: a map of kinds that Thrift doesn't have, at byte 22"],
+    ["compact", "18 ffffffff07", "max_message"],
+    ["compact", "19 f8 ffffffff07", "max_message"],
+    ["compact", "1b ffffffff07 88", "max_message"],
+    ["compact", "1c".repeat(100), "max_depth"],
+    ["compact", "18 ffffffffffffffffffffff", "thrift: a number longer than 64 bits, at byte 16"],
+    ["compact", "1e", "thrift: a value of kind 1, which Thrift doesn't have, at byte 6"],
+  ]
+  for c in cases {
+    let data = from_hex("{begin[c[0]] ?? ""} {c[1]}").to_list()
+    var w = walk(thrift.Protocol.from(c[0])?, thrift.Limits(), 0)
+    match w.look(data) {
+      ok(_) -> assert(false, "{c[1]} is refused")
+      err(e) -> assert_eq(limit(e), c[2])
+    }
+  }
+
+  // The method's name.
+  for c in [["binary", "80010001 00000401"], ["binary", "80010001 ffffffff"], ["compact", "8221 01 8108"]] {
+    var w = walk(thrift.Protocol.from(c[0])?, thrift.Limits(), 0)
+    match w.look(from_hex(c[1]).to_list()) {
+      ok(_) -> assert(false, "{c[1]} is refused")
+      err(e) -> assert(e.message.contains("a method's name of"), e.message)
+    }
+  }
+
+  // JSON that never ends.
+  var w = walk("json", thrift.Limits(max_message: 100), 0)
+  match w.look("[{" ".repeat(200)}".to_bytes().to_list()) {
+    ok(_) -> assert(false, "too long")
+    err(e) -> assert_eq(limit(e), "max_message")
+  }
+}

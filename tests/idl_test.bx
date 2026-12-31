@@ -1,0 +1,165 @@
+/*
+  Reading .thrift files: the whole grammar, and what is said about a file
+  that isn't right.
+*/
+
+import idl.model.{ConstValue, Idl}
+import idl.reading.{read_file}
+
+fn read(source: String) -> Idl! {
+  read_file("shop.thrift", source)
+}
+
+// Why a source is refused, without the file's name.
+fn refused(source: String) -> String {
+  match read(source) {
+    ok(_) -> "nothing"
+    err(e) -> e.message.replace("shop.thrift:", "")
+  }
+}
+
+fn test_the_top_of_a_file() -> ! {
+  let i = read('/** Orders. */
+    include "shared/money.v1.thrift"; cpp_include "<map>",
+    # a comment
+    namespace * shop
+    namespace py.twisted shop.py (note = "x")
+    // another
+    /* and one more */
+    namespace binx shop_api
+    struct A {}')
+  assert_eq(i.doc, "Orders.")
+  assert_eq(i.includes[0].path, "shared/money.v1.thrift")
+  assert_eq(i.includes[0].prefix, "money.v1")
+  assert_eq(i.includes[0].line, 2)
+  assert_eq(i.namespaces, {"*": "shop", "py.twisted": "shop.py", "binx": "shop_api"})
+  assert_eq(i.structs.len(), 1)
+  assert_eq(read("")?.structs.len(), 0)
+  // The comment belongs to the struct, not to the file.
+  let own = read('/** One. */ struct A {}')
+  assert_eq(own.doc, "")
+  assert_eq(own.structs[0].doc, "One.")
+}
+
+fn test_a_comment_without_its_stars() -> ! {
+  let i = read("/**\n * The first line.\n *\n *   - a point\n */\nstruct A \{\}\n/***/ struct B \{\}")
+  assert_eq(i.structs[0].doc, "The first line.\n\n- a point")
+  assert_eq(i.structs[1].doc, "")
+}
+
+fn test_types() -> ! {
+  let i = read('struct A xsd_all {
+      1: bool a; 2: byte b, 3: i8 c 4: i16 d
+      5: i32 e 6: i64 f 7: double g 8: string h 9: binary i 10: uuid j
+      11: list<string> cpp_type "x" k
+      12: set cpp_type "std::set" <i32 (a = "b")> l
+      13: map<string, map<i32, shared.Money>> (note) m
+      14: optional A & inside xsd_optional xsd_nillable
+      15: required string (x.y = "z", w) last = "v" xsd_attrs { 1: string q } (a.b = "c"; d)
+    } (final)')
+  let f = i.structs[0].fields
+  assert_eq(f.len(), 15)
+  assert_eq(f[1].kind, model.Plain("i8"))
+  assert_eq(f[10].kind, model.ListOf(model.Plain("string")))
+  assert_eq(f[11].kind, model.SetOf(model.Plain("i32")))
+  assert_eq(f[12].kind, model.MapOf(model.Plain("string"), model.MapOf(model.Plain("i32"), model.Named("shared.Money", 6))))
+  assert(f[13].need == model.Optional, "optional")
+  assert(f[14].need == model.Required, "required")
+  assert(f[0].need == model.Normal, "neither")
+  assert_eq(f[14].notes, [model.Note("a.b", "c", 8), model.Note("d", "1", 8)])
+  assert_eq(i.structs[0].notes[0].name, "final")
+}
+
+fn test_values() -> ! {
+  let i = read("const i32 a = -5\nconst i32 b = 0x1F; const i32 c = +7\nconst double d = 1.5e-3\nconst double e = .5\n" + "const bool f = true\nconst bool g = false\nconst string h = 'it\\'s \\\"\\n\\r\\t\\\\'\nconst list<i32> i = [1, 2; 3]\n" + "const map<string, i32> j = \{'a': 1, 'b': A.B\}\nconst i32 k = -0x10\nconst i64 l = 9223372036854775807\nconst double m = -.5E+2")
+  let wanted: List[ConstValue] = [
+    model.WholeValue(-5),
+    model.WholeValue(31),
+    model.WholeValue(7),
+    model.RealValue(0.0015),
+    model.RealValue(0.5),
+    model.WholeValue(1),
+    model.WholeValue(0),
+    model.TextValue("it's \"\n\r\t\\"),
+    model.ListValue([model.WholeValue(1), model.WholeValue(2), model.WholeValue(3)]),
+    model.MapValue([
+      model.ConstPair(model.TextValue("a"), model.WholeValue(1)),
+      model.ConstPair(model.TextValue("b"), model.NameValue("A.B", 9)),
+    ]),
+    model.WholeValue(-16),
+    model.WholeValue(9223372036854775807),
+    model.RealValue(-50.0),
+  ]
+  assert_eq(i.constants.map(fn(c) => c.value), wanted)
+}
+
+fn test_enums_count_by_themselves() -> ! {
+  let i = read("enum A \{ X, Y = 5 (a = 'b'), Z; W = -2 V \} (c)")
+  assert_eq(i.enums[0].values.map(fn(v) => v.number), [0, 5, 6, -2, -1])
+}
+
+fn test_services() -> ! {
+  let i = read("service A extends shared.B \{
+    void a(),
+    async void b(1: i32 x);
+    oneway void c()
+    list<i32> d(1: i32 x, 2: i32 y = 5) throws (1: E e, 2: F f) (deprecated)
+  \} (x = 'y')")
+  let s = i.services[0]
+  assert_eq(s.parent, "shared.B")
+  assert_eq(s.methods.map(fn(m) => m.oneway), [false, true, true, false])
+  assert_eq(s.methods[3].arguments.len(), 2)
+  assert_eq(s.methods[3].throws.len(), 2)
+}
+
+fn test_fields_without_a_number_count_down() -> ! {
+  let i = read("struct A \{ i32 a; 5: i32 b; i32 c; 0: i32 d \}")
+  assert_eq(i.structs[0].fields.map(fn(f) => f.id), [-1, 5, -2, -3])
+  assert_eq(i.warnings.len(), 3)
+  assert(i.warnings[0].contains("a field of struct A has no number"), i.warnings[0])
+}
+
+fn test_what_is_wrong_is_said_with_its_line() {
+  let cases = [
+    ["structs A \{\}", "1: a definition (struct, service, enum, ...) is expected here, not structs"],
+    ["\n5", "2: a definition (struct, service, enum, ...) is expected here, not 5"],
+    ["struct A \{\}\ninclude 'x'", "2: include goes at the top of the file, before the first definition"],
+    ["include x", "1: a text in quotes is expected here, not x"],
+    ["struct 'A' \{\}", "1: the struct's name is expected here, not the text \"A\""],
+    ["struct A.B \{\}", "1: the struct's name is expected here, not A.B"],
+    ["struct list \{\}", "1: the struct's name is expected here, not list"],
+    ["struct A \{ 1: i32 a", "1: a type is expected here, not the end of the file"],
+    ["struct A \{ 1 i32 a \}", "1: : is expected here, not i32"],
+    ["struct A \{ 1: struct a \}", "1: a type is expected here, not struct"],
+    ["struct A \{ 1: i32 a.b \}", "1: a field's name, without dots, is expected here, not a.b"],
+    ["struct A \{ 1: i32 a, 1: i32 b \}", "1: struct A has two fields with the number 1"],
+    ["struct A \{ 1: i32 a, 2: i32 a \}", "1: struct A has two fields called a"],
+    ["struct A \{ 32768: i32 a \}", "1: 32768 is too large for a field's number (at most 32767)"],
+    ["enum A \{ X, X \}", "1: A has two values called X"],
+    ["enum A \{ X = 2147483647, Y \}", "1: A.Y is 2147483648, and an enum's numbers have 32 bits"],
+    ["enum A \{ X = 'a' \}", "1: the value's number is expected here, not the text \"a\""],
+    ["service A \{ void a(), void a() \}", "1: A has two methods called a"],
+    ["service A \{ oneway i32 a() \}", "1: a is oneway, so it gives nothing back: make it void, without throws"],
+    ["const i32 a = )", "1: a value is expected here, not )"],
+    ["const i32 a = 5x", "1: 5x doesn't belong here"],
+    ["const i32 a = 0xZZ", "1: 0xZZ isn't a number"],
+    ["const i32 a = 0x", "1: 0x isn't a number"],
+    ["const i64 a = 0xffffffffffffffff", "1: 0xffffffffffffffff isn't a number"],
+    ["const i32 a = 99999999999999999999", "1: 99999999999999999999 doesn't fit in 64 bits"],
+    ["const string a = 'x", "1: the text that begins here has no end (')"],
+    ["const string a = 'x\\", "1: the text that begins here has no end (')"],
+    ["const string a = '\\q'", "1: \\q isn't an escape of Thrift's: it has \\n, \\r, \\t, \\\", \\' and \\\\"],
+    ["/* x", "1: the comment that begins here has no end (*/)"],
+    ["% x", "1: % doesn't belong here"],
+  ]
+  for c in cases {
+    assert_eq(refused(c[0]), c[1])
+  }
+}
+
+// A file can't make the reader go as deep as it likes.
+fn test_nesting_has_a_limit() {
+  assert_eq(refused("typedef {"list<".repeat(100)}i32{">".repeat(100)} A"), "1: this is nested more than 60 deep")
+  assert_eq(refused("const i32 a = {"[".repeat(100)}"), "1: this is nested more than 60 deep")
+  assert_eq(refused("typedef {"list<".repeat(50)}i32{">".repeat(50)} A"), "nothing")
+}
