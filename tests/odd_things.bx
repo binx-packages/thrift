@@ -356,6 +356,7 @@ type Error_ {
   foo_bar: String = ""
   foo_bar_: String = ""
   if: String = ""
+  #[Sensitive]
   hidden: String = ""
   http_status: Int = 0
 

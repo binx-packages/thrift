@@ -1,0 +1,57 @@
+/*
+  Mistakes that only show when every file is read: what a method throws,
+  and structs that could never be made.
+*/
+
+import idl.model
+import making.program.{Program}
+
+fn check_program(p: Program) -> ! {
+  for file, idl in p.files {
+    for s in idl.services {
+      for m in s.methods {
+        for t in m.throws {
+          if not is_exception(p, file, t.kind)? {
+            return Invalid("{idl.path}:{t.line}: {m.name} throws {t.name}, which isn't an exception")
+          }
+        }
+      }
+    }
+    for at, s in idl.structs {
+      if needs_itself(p, file, at, [])? {
+        return Invalid("{idl.path}:{s.line}: {s.name} needs an {s.name} inside it, which needs another, without an end: make the field optional")
+      }
+    }
+  }
+}
+
+private fn is_exception(p: Program, file: Int, kind: model.TypeRef) -> Bool! {
+  match p.shape(file, kind)? {
+    StructShape(f, at) -> p.struct_of(f, at).family == model.Exception
+    _ -> false
+  }
+}
+
+// Whether a struct can only be made with another one of its own kind.
+private fn needs_itself(p: Program, file: Int, at: Int, above: List[String]) -> Bool! {
+  let key = "{file} {at}"
+  if above.contains(key) {
+    return above[0] == key
+  }
+  var path = above
+  path.push(key)
+  for f in p.struct_of(file, at).fields {
+    if f.need != model.Required {
+      continue
+    }
+    match p.shape(file, f.kind)? {
+      StructShape(other, there) -> {
+        if needs_itself(p, other, there, path)? {
+          return true
+        }
+      }
+      _ -> {}
+    }
+  }
+  false
+}

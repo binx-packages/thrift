@@ -1,0 +1,233 @@
+/*
+  From .thrift files to BinX code: what is made, and what is said about
+  files that can't be right.
+*/
+
+import fs
+import odd_things
+import shared_thrift
+import shop_thrift
+import thrift
+import values
+
+// Generates from texts instead of files.
+private fn made(files: Map[String, String], wanted: thrift.Wanted) -> Map[String, String]! {
+  let written: Channel[List[String]] = channel()
+  let _ = thrift.generate(wanted, fn(path) -> String! {
+    match files[path] {
+      some(text) -> text
+      none -> NotFound("no {path}")
+    }
+  }, fn(path, text) -> ! { written.send([path, text]) })
+  written.close()
+  var out: Map[String, String] = {}
+  for w in written {
+    out[w[0]] = w[1]
+  }
+  out
+}
+
+private fn refused(source: String) -> String {
+  match made({"a.thrift": source}, thrift.Wanted(["a.thrift"])) {
+    ok(_) -> "nothing"
+    err(e) -> e.message.replace("a.thrift:", "")
+  }
+}
+
+// ================================================================ what is made
+
+fn test_the_code_in_this_folder_is_what_is_made_now() -> ! {
+  let wanted = thrift.Wanted(["tests/data/shop.thrift", "tests/data/odd.thrift", "tests/data/rules.thrift"], out: "tests")
+  let got = thrift.generate(wanted, fn(path) => fs.read(path), fn(path, text) -> ! { assert_eq(fs.read(path)?, text) })
+  assert_eq(got.files, ["tests/shared_thrift.bx", "tests/shop_thrift.bx", "tests/odd_things.bx", "tests/rules_thrift.bx"])
+  assert_eq(got.warnings.len(), 1)
+}
+
+fn test_included_files_are_looked_for() -> ! {
+  let files = {
+    "api/shop.thrift": "include '../common/money.thrift'\ninclude 'size.thrift'\nstruct Shop \{ 1: money.Money m; 2: size.Size s \}",
+    "common/money.thrift": "include 'size.thrift'\nstruct Money \{ 1: size.Size s \}",
+    "lib/size.thrift": "enum Size \{ A \}",
+  }
+  let got = made(files, thrift.Wanted(["api/shop.thrift"], folders: ["lib"], out: "src"))
+  assert_eq(got.keys(), ["src/size_thrift.bx", "src/money_thrift.bx", "src/shop_thrift.bx"])
+  assert((got["src/shop_thrift.bx"] ?? "").contains("import money_thrift\nimport size_thrift\nimport thrift"), "imports")
+  assert((got["src/shop_thrift.bx"] ?? "").contains("  m: money_thrift.Money? = none"), "a type of another file")
+  // Without a folder for them: here.
+  assert_eq(made({"a.thrift": ""}, thrift.Wanted(["a.thrift"]))?.keys(), ["a_thrift.bx"])
+}
+
+fn test_a_module_has_a_name_that_binx_takes() -> ! {
+  let names = {
+    "9lives.thrift": "t9lives_thrift.bx",
+    "MyShop.v1.thrift": "my_shop_v1_thrift.bx",
+    "/tmp/shop-api": "shop_api_thrift.bx",
+  }
+  for path, module in names {
+    assert_eq(made({path: "struct A \{\}"}, thrift.Wanted([path]))?.keys(), [module])
+  }
+}
+
+fn test_constants() {
+  assert_eq(shop_thrift.CITY, "Montr\"éal\" \{H2X\}")
+  assert_eq(shop_thrift.GST, 0.05)
+  assert_eq(shop_thrift.CITIES, ["Montreal", "Quebec", "Laval"])
+  assert_eq(shop_thrift.WORDS, {1: "paid", -1: "late"})
+  assert_eq(shop_thrift.FIRST.item, "latte")
+  assert_eq(shop_thrift.magic().hex(), "42580a")
+  assert_eq(shop_thrift.USUAL, shop_thrift.StatusPaid)
+  assert_eq(shop_thrift.SAME, 50)
+  assert_eq(shop_thrift.SMALL_ONES, [1, 2, -128])
+  assert_eq(shop_thrift.NOBODY, "00000000-0000-0000-0000-00000000000a")
+  assert_eq(shop_thrift.CASH, shop_thrift.PaymentCash(500))
+  assert_eq(shop_thrift.LEAST, -9223372036854775807 - 1)
+  assert_eq(shop_thrift.WHOLE, 3.0)
+  assert(shop_thrift.OPEN, "open")
+  assert_eq(odd_things.album()[0].size, odd_things.Size(4, 4))
+  assert_eq(odd_things.front().choices, [odd_things.ChoiceTwo, odd_things.ChoiceFour])
+}
+
+fn test_enums_by_name_and_number() {
+  assert_eq(shop_thrift.status_from_name("STATUS_READY"), shop_thrift.StatusReady)
+  assert_eq(shop_thrift.status_from_name("READY"), none)
+  assert_eq(shop_thrift.status_from_number(7).name(), "STATUS_READY")
+  assert_eq(shop_thrift.StatusLate.number(), -1)
+  // Two names for one number: the first one is what is read.
+  assert_eq(odd_things.choice_from_number(4), odd_things.ChoiceFour)
+  assert_eq(odd_things.ChoiceQuatre.number(), 4)
+}
+
+fn test_a_type_of_every_oddity_goes_there_and_back() -> ! {
+  let e = odd_things.Error_(encode_: "a", json_: "b", failure_: "c", foo_bar: "d", foo_bar_: "e", if: "f", hidden: "g", http_status: 404)
+  assert_eq(odd_things.decode_error(e.encode()?)?, e)
+  let leaf = odd_things.Tree(leaf: 1)
+  let m = odd_things.MatchMany([odd_things.MatchError(e), odd_things.MatchTree(odd_things.Tree(left: leaf, leaf: 2))])
+  assert_eq(odd_things.decode_match_as(m.encode_as("compact")?, "compact")?, m)
+
+  var many = odd_things.Many(last: "z", f1: 1, f60: 60, f61: 61, f70: 70)
+  assert_eq(odd_things.decode_many(many.encode()?)?, many)
+  match odd_things.decode_many(values.from_hex("080001 00000001 080046 00000001 00")) {
+    ok(_) -> assert(false, "last is required")
+    err(x) -> assert_eq(x.fields, {"last": "is required"})
+  }
+  let twice = "08003d 00000001"
+  match odd_things.decode_many(values.from_hex("{twice} {twice} 00")) {
+    ok(_) -> assert(false, "twice")
+    err(x) -> assert(x.message.contains("comes twice"), x.message)
+  }
+}
+
+fn test_required_fields_have_to_come() -> ! {
+  let s = shop_thrift.Strict(shop_thrift.Line("latte"), true, shared_thrift.SizeLarge)
+  assert_eq(shop_thrift.decode_strict(s.encode()?)?, s)
+  // Without the line; without `sure`; without the size.
+  let line = "0c0001 0b0001 00000001 61 00"
+  let cases = {
+    "020002 01 080003 00000001 080004 00000001 00": "line",
+    "{line} 080003 00000001 080004 00000001 00": "sure",
+    "{line} 020002 01 080004 00000001 00": "size",
+    "{line} 020002 01 080003 00000001 00": "count",
+  }
+  for hex, field in cases {
+    match shop_thrift.decode_strict(values.from_hex(hex)) {
+      ok(_) -> assert(false, field)
+      err(e) -> assert_eq(e.message, "thrift: Strict has no {field}, which is required")
+    }
+  }
+}
+
+// ================================================================ what can't be right
+
+fn test_mistakes_are_said_with_their_line() {
+  let cases = [
+    ["struct A \{ 1: B b \}", "1: there is no type called B"],
+    ["struct A \{ 1: x.B b \}", "1: x.B isn't known: no file is included as x"],
+    ["typedef B A\ntypedef A B\nstruct C \{ 1: A a \}", "1: B is a typedef of itself"],
+    ["struct A \{\}\nenum A \{\}", "1: A is already the name of something, at line 2"],
+    ["service A \{\}\ntypedef i32 A", "1: A is already the name of something, at line 2"],
+    ["const i32 A = 1\nconst i32 A = 2", "2: there are two constants called A"],
+    ["service A extends B \{\}", "1: there is no service called B"],
+    ["service A extends A \{\}", "1: A extends itself"],
+    ["service A \{ void f() \}\nservice B extends A \{ void f() \}", "2: f is in A and in B, which extends it"],
+    ["service A \{ void f() throws (1: i32 x) \}", "1: f throws x, which isn't an exception"],
+    ["service A \{ void f() throws (1: S x) \}\nstruct S \{\}", "1: f throws x, which isn't an exception"],
+    ["struct A \{ 1: required A a \}", "1: A needs an A inside it, which needs another, without an end: make the field optional"],
+    ["struct A \{ 1: required B b \}\nstruct B \{ 1: required A a \}", "1: A needs an A inside it, which needs another, without an end: make the field optional"],
+    ["const i32 A = B", "1: there is no constant called B"],
+    ["const i32 A = x.B", "1: x.B isn't known: no file is included as x"],
+    ["const i32 A = B\nconst i32 B = A", "1: a constant that is made of itself"],
+    ["enum E \{ X \}\nconst E A = E.Y", "2: E has no value Y"],
+    ["enum E \{ X \}\nconst E A = 5", "2: E has no value 5"],
+    ["enum E \{ X \}\nconst E A = 'X'", "2: an enum's value is a name, as Status.PAID"],
+    ["enum E \{ X \}\nenum F \{ X \}\nconst E A = F.X", "3: F.X isn't of the type that belongs here"],
+    ["const i8 A = 128", "1: 128 doesn't fit in an i8"],
+    ["const i16 A = -32769", "1: -32769 doesn't fit in an i16"],
+    ["const bool A = 2", "1: 2 doesn't fit in a bool"],
+    ["const i32 A = 'a'", "1: this value isn't of the type i32"],
+    ["const string A = 5", "1: this value isn't of the type string"],
+    ["const binary A = 5", "1: this value isn't of the type binary"],
+    ["const double A = 'a'", "1: this value isn't of the type double"],
+    ["const uuid A = 5", "1: this value isn't of the type uuid"],
+    ["const uuid A = 'x'", "1: \"x\" isn't a uuid"],
+    ["const list<i32> A = 5", "1: a list is written [1, 2]"],
+    ["const list<i32> A = \{1: 2\}", "1: a list is written [1, 2]"],
+    ["const map<i32, i32> A = 5", "1: a map is written \{\"key\": value\}"],
+    ["const map<i32, i32> A = [1]", "1: a map is written \{\"key\": value\}"],
+    ["const map<i32, i32> A = \{1: 2, 1: 3\}", "1: the key 1 is there twice"],
+    ["struct S \{ 1: required i32 a, 2: required i32 b = 5 \}\nconst S A = \{\}", "2: S needs a"],
+    ["struct S \{\}\nconst S A = 5", "2: S is written \{\"field\": value\}"],
+    ["struct S \{\}\nconst S A = \{1: 2\}", "2: a field's name in S is a text"],
+    ["struct S \{\}\nconst S A = \{'x': 2\}", "2: S has no field x"],
+    ["struct S \{ 1: i32 a \}\nconst S A = \{'a': 2, 'a': 3\}", "2: a is there twice"],
+    ["union U \{ 1: i32 a, 2: i32 b \}\nconst U A = \{'a': 2, 'b': 3\}", "2: U is a union: give it one field"],
+    ["struct S \{ 1: i32 a = 'x' \}", "1: this value isn't of the type i32"],
+  ]
+  for c in cases {
+    assert_eq(refused(c[0]), c[1])
+  }
+}
+
+fn test_rules_that_can_not_be() {
+  let cases = [
+    ["i32 a (vt.big = '1')", "1: vt.big isn't a rule: they are"],
+    ["i32 a (vt.pattern = 'x')", "1: vt.pattern: patterns aren't checked by this package"],
+    ["i32 a (vt.lt = 'x')", "1: vt.lt: x isn't a value of this type"],
+    ["i32 a (vt.lt = '$b')", "1: vt.lt: S has no field b"],
+    ["i32 a (vt.lt = '@max(1)')", "1: vt.lt: only @len($field) is known"],
+    ["i32 a (vt.lt = '@len(5)')", "1: vt.lt: only @len($field) is known"],
+    ["i32 a (vt.in = '1, 2')", "1: vt.in needs a list: \"[1, 2]\""],
+    ["i32 a (vt.min_size = '1')", "1: vt.min_size isn't a rule for this type"],
+    ["i32 a (vt.prefix = '1')", "1: vt.prefix isn't a rule for this type"],
+    ["i32 a (vt.defined_only = 'true')", "1: vt.defined_only isn't a rule for this type"],
+    ["i32 a (vt.elem.lt = '1')", "1: a rule of a can't be: only lists, sets and maps have something inside"],
+    ["list<i32> a (vt.key.lt = '1')", "1: a rule of a can't be: a list or a set has vt.elem only"],
+    ["map<i32, i32> a (vt.elem.lt = '1')", "1: a rule of a can't be: a map has vt.key and vt.value"],
+    ["list<i32> a (vt.prefix = '1')", "1: vt.prefix isn't a rule for this type"],
+    ["bool a (vt.eq = 'yes')", "1: vt.eq: yes isn't a value of this type"],
+    ["double a (vt.eq = 'yes')", "1: vt.eq: yes isn't a value of this type"],
+    ["binary a (vt.eq = 'yes')", "1: vt.eq: yes isn't a value of this type"],
+    ["list<i32> a (vt.eq = 'yes')", "1: vt.eq: yes isn't a value of this type"],
+    ["i32 a (vt.lt = '$b'), 2: optional i32 b", "1: vt.lt: b may be missing, so nothing can be compared with it"],
+  ]
+  for c in cases {
+    let got = refused("struct S \{ 1: {c[0]} \}")
+    assert(got.starts_with(c[1]), "{c[0]}: {got}")
+  }
+}
+
+fn test_files_that_do_not_belong_together() {
+  let cases = {
+    "a.thrift:1: there is no file b.thrift (looked for b.thrift, lib/b.thrift)": {"a.thrift": "include 'b.thrift'"},
+    "b.thrift:2: a.thrift includes itself, by way of others or not": {"a.thrift": "include 'b.thrift'", "b.thrift": "\ninclude './a.thrift'"},
+    "x/a.thrift and a.thrift would both become a_thrift.bx: write `namespace binx another_name` at the top of one": {"a.thrift": "include 'x/a.thrift'", "x/a.thrift": ""},
+  }
+  for wanted, files in cases {
+    match made(files, thrift.Wanted(["a.thrift"], folders: ["lib"])) {
+      ok(_) -> assert(false, wanted)
+      err(e) -> {
+        let one = wanted.slice(0, 8)
+        assert(e.message == wanted or one == "x/a.thri" and e.message.contains("would both become"), e.message)
+      }
+    }
+  }
+}

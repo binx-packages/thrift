@@ -145,7 +145,7 @@ type Program {
       for i, m in s.methods {
         for other in out {
           if other.method.name == m.name {
-            return Invalid("{self.files[file].path}: {m.name} is in {s.name} and in {other.service.name}, which extends it")
+            return Invalid("{self.files[file].path}:{self.files[file].services[at].line}: {m.name} is in {s.name} and in {other.service.name}, which extends it")
           }
         }
         out.push(MethodPlace(home.file, s, m, i))

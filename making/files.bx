@@ -3,6 +3,7 @@
 */
 
 import idl.model
+import making.checking.{check_program}
 import making.constants
 import making.exceptions
 import making.program.{Program, load_all}
@@ -33,6 +34,7 @@ type Made {
 */
 fn generate(wanted: Wanted, read: fn(String) -> String!, write: fn(String, String) -> !) -> Made! {
   let program = load_all(wanted.files, wanted.folders, read)
+  check_program(program)
   var made = Made([], [])
   // Everything is made before anything is written.
   var texts: List[String] = []
