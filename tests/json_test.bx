@@ -1,0 +1,118 @@
+/*
+  Thrift's JSON and the simple one.
+*/
+
+import math
+import odd_things
+import shop_thrift.{Everything, Order}
+import thrift
+import values
+
+private fn message(e: Error) -> String {
+  assert_eq(values.kind(e), "Invalid")
+  e.message.replace("thrift: ", "")
+}
+
+fn test_simple_json_has_the_names() -> ! {
+  var o = values.order()
+  o.change = []
+  assert_eq(o.json()?, '{"id":"550e8400-e29b-41d4-a716-446655440000","city":"Montreal","lines":[{"item":"latte","cents":525,"size":2,"notes":["no sugar","hot"]},{"item":"crêpe","cents":-1,"size":1}],"status":-1,"total":{"amount":1437,"currency":"CAD"},"payment":{"cash":2000},"paid":true,"gift":true,"weight":2.5,"photo":"AAH/gA==","tags":["takeaway"],"stock":{"latte":40},"tiny":-128,"small":32767,"history":{"7":["on the counter"]},"change":{},"number":-9223372036854775808}')
+}
+
+fn test_simple_json_of_every_nesting() -> ! {
+  var e = values.everything(false)
+  e.inside = none
+  assert_eq(e.json()?, '{"below":-7,"flags":[[true,false],[],[true]],"deep":{"-5":{"1099511627776":["550e8400-e29b-41d4-a716-446655440000"]}},"sets":[[1,-300]],"odd":[{"true":"Infinity"},{"false":-0.125}],"blobs":{},"payments":[{"card":"4242"},{"swap":{"item":"bagel","cents":0,"size":1}}],"states":[1],"by_id":{"550e8400-e29b-41d4-a716-446655440000":1e+300},"photos":["","Zm91cg==","Zml2ZTU="],"coins":[{"amount":25,"currency":"CAD"}]}')
+}
+
+fn test_spaces_and_order_do_not_matter() -> ! {
+  let text = " \{ \"4\" : \{ \"i32\" : 7 \} ,\n\t\"1\":\{\"uid\":\"550E8400-E29B-41D4-A716-446655440000\"\},\r\"9\":\{\"dbl\":\"-Infinity\"\}, \"12\":\{\"map\":[\"str\",\"i32\", 2 , \{\"a\\u00e9\":1 , \"b\" : -2\}]\} \} "
+  let o = shop_thrift.decode_order_as(text.to_bytes(), "json")
+  assert_eq(o.status, shop_thrift.StatusReady)
+  assert_eq(o.id, values.ORDER_ID)
+  assert(o.weight < -1e308, "infinity")
+  assert_eq(o.stock, {"aé": 1, "b": -2})
+}
+
+fn test_numbers_that_json_does_not_have() -> ! {
+  let nan = math.float_from_bits(9221120237041090560)
+  for x in [math.float_from_bits(9218868437227405312), math.float_from_bits(-4503599627370496), 3.0, 1e-7, -1e22] {
+    var o = Order(values.ORDER_ID, weight: x)
+    assert_eq(shop_thrift.decode_order_as(o.encode_as("json")?, "json")?.weight, x)
+  }
+  let o = Order(values.ORDER_ID, weight: nan)
+  assert(shop_thrift.decode_order_as(o.encode_as("json")?, "json")?.weight.is_nan(), "not a number")
+}
+
+fn test_base64_without_its_end() -> ! {
+  // The C++ library leaves the = signs out.
+  for text in ["AAH/gA==", "AAH/gA"] {
+    let o = shop_thrift.decode_order_as("\{\"1\":\{\"uid\":\"{values.ORDER_ID}\"\},\"10\":\{\"str\":\"{text}\"\}\}".to_bytes(), "json")
+    assert_eq(o.photo.hex(), "0001ff80")
+  }
+}
+
+// A map whose keys are structs or lists is fine in Thrift's JSON, and has
+// no form in plain JSON.
+fn test_keys_that_plain_json_can_not_have() -> ! {
+  let blobs = Everything(blobs: [thrift.Entry("a".to_bytes(), "b".to_bytes())])
+  assert(blobs.json()?.contains("\"blobs\":\{\"YQ==\":\"Yg==\"\}"), blobs.json()?)
+
+  let keys = {
+    "structs": odd_things.Keys(structs: [thrift.Entry(odd_things.Old(), 1)]),
+    "lists": odd_things.Keys(lists: [thrift.Entry([1, 2], 1)]),
+    "maps": odd_things.Keys(maps: [thrift.Entry({1: 2}, 1)]),
+  }
+  for name, k in keys {
+    match k.json() {
+      ok(_) -> assert(false, name)
+      err(e) -> assert_eq(message(e), "simple JSON has only texts and numbers as keys, and this map has {name}")
+    }
+    assert_eq(odd_things.decode_keys_as(k.encode_as("json")?, "json")?, k)
+  }
+}
+
+fn test_what_is_not_thrift_json() {
+  let cases = [
+    ["", "JSON without the \{ that belongs here, at byte 0"],
+    ["[]", "JSON without the \{ that belongs here, at byte 0"],
+    ["\{\"1\":\{\"i32\":5\}", "JSON without the } that belongs here, at byte 14"],
+    ["\{\"1\":\{\"i32\":5\}\} x", "more after the end of the JSON, at byte 16"],
+    ["\{\"x\":\{\"i32\":5\}\}", "something else where a field's number belongs, at byte 4"],
+    ["\{\"1:\{\"i32\":5\}\}", "something else where a field's number belongs, at byte 4"],
+    ["\{\"1\":\{\"i33\":5\}\}", "a value of a kind that Thrift doesn't have, at byte 11"],
+    ["\{\"1\":\{\"\":5\}\}", "a value of a kind that Thrift doesn't have, at byte 8"],
+    ["\{\"99999\":\{\"i32\":5\}\}", "99999 in a field's number, at byte 8"],
+    ["\{\"1\":\{\"tf\":2\}\}", "2 in a bool, at byte 12"],
+    ["\{\"1\":\{\"i8\":128\}\}", "128 in an i8, at byte 14"],
+    ["\{\"1\":\{\"i16\":-32769\}\}", "-32769 in an i16, at byte 18"],
+    ["\{\"1\":\{\"i32\":2147483648\}\}", "2147483648 in an i32, at byte 22"],
+    ["\{\"1\":\{\"i64\":9223372036854775808\}\}", "something else where an i64 belongs, at byte 31"],
+    ["\{\"1\":\{\"dbl\":\"inf\"\}\}", "something else where a double belongs, at byte 17"],
+    ["\{\"1\":\{\"dbl\":\}\}", "something else where a double belongs, at byte 12"],
+    ["\{\"1\":\{\"dbl\":+-\}\}", "something else where a double belongs, at byte 14"],
+    ["\{\"1\":\{\"uid\":\"x\"\}\}", "a uuid that isn't one, at byte 15"],
+    ["\{\"1\":\{\"str\":\"x", "a JSON text without an end, at byte 14"],
+    ["\{\"1\":\{\"str\":\"x\\", "a JSON text without an end, at byte 16"],
+    ["\{\"1\":\{\"str\":\"\n\"\}\}", "a control character in a JSON text, at byte 13"],
+    ["\{\"1\":\{\"str\":\"\\q\"\}\}", "a JSON text with an escape that isn't one, at byte 16"],
+    ["\{\"1\":\{\"lst\":[\"i32\",9,1]\}\}", "a list, set or map of 9 values in the 5 bytes that are left, at byte 20"],
+    ["\{\"1\":\{\"lst\":[\"i32\",-1]\}\}", "a list, set or map of -1 values in the 3 bytes that are left, at byte 21"],
+    ["\{\"1\":\{\"lst\":[\"i32\",1,1,1]\}\}", "JSON without the ] that belongs here, at byte 22"],
+    ["\{\"1\":\{\"map\":[\"i32\",\"i32\",1,\{\"1\":1,\"2\":2\}]\}\}", "JSON without the } that belongs here, at byte 33"],
+  ]
+  for c in cases {
+    match thrift.reader(c[0].to_bytes(), "json") {
+      ok(_) -> assert(false, c[0])
+      err(e) -> assert_eq(message(e), c[1])
+    }
+  }
+  match thrift.reader(values.from_hex("7b2231223a7b22737472223a22ff227d7d"), "json") {
+    ok(_) -> assert(false, "not UTF-8")
+    err(e) -> assert_eq(message(e), "a JSON text that isn't UTF-8, at byte 15")
+  }
+  match shop_thrift.decode_order_as("\{\"10\":\{\"str\":\"***\"\}\}".to_bytes(), "json") {
+    ok(_) -> assert(false, "not base64")
+    err(e) -> assert_eq(message(e), "a binary value that isn't base64, at byte 10")
+  }
+}

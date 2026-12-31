@@ -1,0 +1,122 @@
+/*
+  The header transport, by its document (doc/specs/HeaderFormat.md), and
+  what can be wrong with a frame of it.
+*/
+
+import thrift
+import transports.header.{HeaderFrame, adler32, pack, read_header, unpack, write_header}
+import values.{from_hex}
+
+private fn read(hex: String, limits: thrift.Limits) -> HeaderFrame! {
+  read_header(from_hex(hex), limits)
+}
+
+fn test_a_frame_byte_by_byte() -> ! {
+  // magic, flags, number, size / 4; protocol 2 (compact), no transforms,
+  // info 1 with one pair: city -> Laval, a byte of padding; the message.
+  let hex = "0fff 0005 0000002a 0004 02 00 01 01 04 63697479 05 4c6176616c 00 8221"
+  let h = read(hex, thrift.Limits())
+  assert_eq(h.protocol, thrift.Compact)
+  assert_eq(h.flags, 5)
+  assert_eq(h.sequence, 42)
+  assert_eq(h.headers, {"city": "Laval"})
+  assert_eq(h.payload.hex(), "8221")
+  assert_eq(write_header(h.payload, "compact", h)?.hex(), hex.replace(" ", ""))
+}
+
+fn test_what_a_newer_program_adds_is_ignored() -> ! {
+  // Info 9 isn't known: what follows it neither.
+  let h = read("0fff 0000 00000000 0002 00 00 01 00 09 ff ff ff 61", thrift.Limits())
+  assert_eq(h.headers.len(), 0)
+  assert_eq(h.payload.hex(), "61")
+  // Transform 0 is no transform.
+  assert_eq(read("0fff 0000 00000000 0001 00 01 00 00 61", thrift.Limits())?.payload.hex(), "61")
+}
+
+fn test_compressed_and_back() -> ! {
+  let message = "latte, ".repeat(1000).to_bytes()
+  let frame = write_header(message, "binary", HeaderFrame(zlib: true, headers: {"a": "b".repeat(200)}))
+  assert(frame.len() < 500, "{frame.len()} bytes")
+  let h = read_header(frame, thrift.Limits())
+  assert(h.zlib, "zlib")
+  assert_eq(h.payload.hex(), message.hex())
+  assert_eq(h.headers["a"] ?? "", "b".repeat(200))
+}
+
+fn test_frames_that_are_wrong() {
+  let cases = [
+    ["0fff", "a header frame of 2 bytes"],
+    ["0fff 0000 00000000 0002 00 00 00 00", "a header of 8 bytes in a frame of 14"],
+    ["0fff 0000 00000000 0001 03 00 00 00", "a header frame with protocol 3: only 0 (binary) and 2 (compact) are known"],
+    ["0fff 0000 00000000 0001 00 01 03 00", "a header frame with transform 3: only 1 (zlib) is known"],
+    ["0fff 0000 00000000 0001 00 7f 00 00", "a header that is cut short"],
+    ["0fff 0000 00000000 0002 ff ff ff ff ff 00 00 00", "a number in a header that is too long"],
+    ["0fff 0000 00000000 0001 00 00 01 7f", "a header that is cut short"],
+    ["0fff 0000 00000000 0002 00 00 01 01 7f 61 61 61", "a header with a text of 127 bytes where 3 are left"],
+    ["0fff 0000 00000000 0002 00 00 01 01 01 ff 01 61", "a header that isn't UTF-8"],
+    ["0fff 0000 00000000 0001 00 01 01 00 61", "compressed data that isn't zlib"],
+  ]
+  for c in cases {
+    match read(c[0], thrift.Limits()) {
+      ok(_) -> assert(false, c[1])
+      err(e) -> assert_eq(e.message, "thrift: {c[1]}")
+    }
+  }
+}
+
+// ================================================================ attacks
+
+// Zlib in zlib in zlib: each time, a small frame would grow a thousandfold.
+fn test_compressed_twice_is_refused() {
+  match read("0fff 0000 00000000 0001 00 02 01 01 61", thrift.Limits()) {
+    ok(_) -> assert(false, "twice")
+    err(e) -> assert_eq(e.message, "thrift: a header frame that is compressed twice")
+  }
+}
+
+fn test_a_small_frame_that_unpacks_to_a_large_one() -> ! {
+  let bomb = write_header("0".repeat(20_000_000).to_bytes(), "binary", HeaderFrame(zlib: true))
+  assert(bomb.len() < 30_000, "{bomb.len()} bytes")
+  match read_header(bomb, thrift.Limits()) {
+    ok(_) -> assert(false, "a bomb")
+    err(e) -> assert_eq(e.fields["limit"] ?? e.message, "max_message")
+  }
+  assert_eq(read_header(bomb, thrift.Limits(max_message: 20_000_000))?.payload.len(), 20_000_000)
+}
+
+fn test_headers_have_a_limit() -> ! {
+  let frame = write_header("a".to_bytes(), "binary", HeaderFrame(headers: {"a": "b".repeat(70_000)}))
+  match read_header(frame, thrift.Limits()) {
+    ok(_) -> assert(false, "too many headers")
+    err(e) -> assert_eq(e.fields["limit"] ?? e.message, "max_headers")
+  }
+  assert_eq(read_header(frame, thrift.Limits(max_headers: 100_000))?.payload.hex(), "61")
+  match write_header("a".to_bytes(), "binary", HeaderFrame(headers: {"a": "b".repeat(300_000)})) {
+    ok(_) -> assert(false, "it doesn't fit")
+    err(e) -> assert(e.message.contains("the header transport takes 262140"), e.message)
+  }
+}
+
+// ================================================================ zlib
+
+fn test_zlib_is_checked() -> ! {
+  // RFC 1950's checksum of "Wikipedia".
+  assert_eq(adler32("Wikipedia".to_bytes()), 0x11e60398)
+  assert_eq(adler32("".to_bytes()), 1)
+
+  let good = pack("latte".to_bytes())
+  assert_eq(unpack(good, 100)?.to_string() ?? "", "latte")
+  // As zlib itself writes it (python3: zlib.compress(b"latte")).
+  assert_eq(unpack(from_hex("789ccb492c29490500064e021b"), 100)?.to_string() ?? "", "latte")
+
+  var sum = good.to_list()
+  sum[sum.len() - 1] = sum[sum.len() - 1] ^ 1
+  var inside = good.to_list()
+  inside[2] = 255
+  for c in [sum, inside] {
+    match unpack(c.to_bytes(), 100) {
+      ok(_) -> assert(false, "damaged")
+      err(e) -> assert(e.message.contains("wrong checksum") or e.message.contains("damaged"), e.message)
+    }
+  }
+}

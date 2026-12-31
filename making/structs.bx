@@ -8,10 +8,11 @@ import making.constants.{Spot}
 import making.exceptions
 import making.names.{Taken, snake}
 import making.program.{Shape}
+import making.rules.{has_rules}
 import making.writing.{Code, kind_of}
 
 // The methods that a generated type has: no field is called like them.
-let METHODS = ["encode", "encode_as", "json", "failure"]
+let METHODS = ["encode", "encode_as", "json", "failure", "check"]
 
 // Everything about a field that the code below needs.
 type Field {
@@ -177,6 +178,10 @@ extend Code {
       self.begin("{hidden and not given ? "private " : ""}type {name}")
       for f in self.fields_of(self.file, s)? {
         self.doc(f.def.doc)
+        if f.def.notes.filter(fn(n) => n.name == "binx.sensitive" and n.value == "true").len() > 0 {
+          // Printing it, or a type that has it, shows [hidden].
+          self.line("#[Sensitive]")
+        }
         self.line("{f.name}: {f.text}{f.given == "" ? "" : " = {f.given}"}")
       }
     }
@@ -186,6 +191,7 @@ extend Code {
     if s.family == model.Exception {
       self.failing(s)
     }
+    self.checking(s)
     self.end()
   }
 
@@ -239,6 +245,11 @@ extend Code {
     self.count = 0
     self.line("")
     self.begin("var fn write_{self.method_name(self.file, s.name)}(self, v: {name})")
+    if has_rules(s) {
+      self.begin("v.check() catch e")
+      self.line("self.refuse(e.message.replace(\"thrift: \", \"\"))")
+      self.end()
+    }
     self.line("let was = self.open()")
     if s.family == model.Union {
       self.begin("match v")
@@ -355,7 +366,14 @@ extend Code {
         self.end()
       }
     }
-    self.line(whole ? "v" : "{name}({parts.join(", ")})")
+    let made = whole ? "v" : "{name}({parts.join(", ")})"
+    if has_rules(s) {
+      self.line("let checked = {made}")
+      self.line("checked.check()")
+      self.line("checked")
+    } else {
+      self.line(made)
+    }
   }
 
   private var fn union_reader(self, s: StructDef, name: String) -> ! {

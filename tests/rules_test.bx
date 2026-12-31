@@ -1,0 +1,116 @@
+/*
+  Rules beside a field, checked when a struct is written and when it's read.
+*/
+
+import json
+import rules_thrift.{Account, Checked}
+import thrift
+import values
+
+private fn good() -> Checked {
+  Checked(needed: rules_thrift.LevelHigh)
+}
+
+fn test_a_good_one_goes_through() -> ! {
+  var c = good()
+  c.tags = ["#hot", "#to-go"]
+  c.stock = {"latte": 0}
+  c.note = "quickly please!"
+  c.levels = {5: rules_thrift.LevelLow}
+  c.deep = [[1, 2], [3]]
+  c.odd = [thrift.Entry(rules_thrift.Level2(1), 1)]
+  c.check()
+  assert_eq(rules_thrift.decode_checked(c.encode()?)?, c)
+}
+
+fn test_each_rule_is_checked() -> ! {
+  var cases: Map[String, Checked] = {}
+  var c = good()
+  c.name = "a"
+  cases["name must have a size of at least 2"] = c
+  c.name = "a very long name"
+  cases["name must have a size of at most 10"] = c
+  c.name = "nobody"
+  cases["name can't be nobody"] = c
+  c = good()
+  c.count = 0
+  cases["count must be above 0"] = c
+  c.count = 6
+  cases["count must be at most $most"] = c
+  c = good()
+  c.tags = ["#a", "#b", "#c"]
+  cases["tags must have a size of at most 2"] = c
+  c.tags = ["hot"]
+  cases["tags must begin with #"] = c
+  c = good()
+  c.stock = {"cold brew": 1}
+  cases["stock can't contain  "] = c
+  c.stock = {"latte": -1}
+  cases["stock must be at least 0"] = c
+  c = good()
+  c.note = "now!"
+  cases["note must contain please"] = c
+  c.note = "please"
+  cases["note must end with !"] = c
+  c = good()
+  c.level = rules_thrift.LevelUnlisted(3)
+  cases["level must be one that Level has"] = c
+  c.level = rules_thrift.LevelHigh
+  cases["level can't be one of [HIGH]"] = c
+  c = good()
+  c.weight = 2.5
+  cases["weight must be below 2.5"] = c
+  c.weight = 1.5
+  cases["weight must be one of [1, 2]"] = c
+  c = good()
+  c.agreed = false
+  cases["agreed must be true"] = c
+  c = good()
+  c.needed = none
+  cases["needed must be there"] = c
+  c.needed = rules_thrift.LevelLow
+  cases["needed must be HIGH"] = c
+  c = good()
+  c.levels = {7: rules_thrift.LevelLow}
+  cases["levels must be one of [Level.LOW, 5]"] = c
+  c.levels = {1: rules_thrift.LevelHigh}
+  cases["levels must be 1"] = c
+  c = good()
+  c.length = 5
+  cases["length must be below @len($name)"] = c
+  c = good()
+  c.sign = "name"
+  cases["sign must be $name"] = c
+  c = good()
+  c.deep = [[]]
+  cases["deep must have a size of at least 1"] = c
+  c.deep = [[0]]
+  cases["deep must be above 0"] = c
+  c = good()
+  c.odd = [thrift.Entry(rules_thrift.Level2(1), 0)]
+  cases["odd must be above 0"] = c
+
+  for wanted, value in cases {
+    match value.encode() {
+      ok(_) -> assert(false, wanted)
+      err(e) -> assert_eq(e.message, "thrift: Checked.{wanted}")
+    }
+  }
+}
+
+fn test_a_stranger_can_not_skip_the_rules() {
+  // Field 2 (count) is 0; field 10 (needed) is there.
+  match rules_thrift.decode_checked(values.from_hex("080002 00000000 08000a 00000005 00")) {
+    ok(_) -> assert(false, "count is 0")
+    err(e) -> {
+      assert_eq(values.kind(e), "Invalid")
+      assert_eq(e.fields, {"count": "must be above 0"})
+    }
+  }
+}
+
+fn test_a_secret_field_does_not_show() -> ! {
+  let a = Account("ana", "correct horse")
+  assert(not json.encode(a).contains("horse"), "the password shows")
+  assert_eq(rules_thrift.decode_account(a.encode()?)?.password, "correct horse")
+}

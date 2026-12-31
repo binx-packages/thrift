@@ -1,0 +1,321 @@
+/*
+  Rules for values, written beside the fields of a .thrift file
+  (doc/specs/thrift-parameter-validation-proposal.md of Apache Thrift):
+
+    1: string name (vt.min_size = "2", vt.max_size = "40")
+    2: i32 count (vt.gt = "0", vt.le = "$most")
+    3: list<string> tags (vt.max_size = "10", vt.elem.prefix = "#")
+
+  They become the method `check`, which runs whenever such a struct is
+  written or read.
+*/
+
+import idl.model.{FieldDef, StructDef}
+import making.names.{literal}
+import making.program.{Shape}
+import making.structs.{Field}
+import making.writing.{Code}
+
+// One rule: its name without vt., and what it says.
+private type Rule {
+  name: String
+  value: String
+  line: Int
+}
+
+fn rules_of(f: FieldDef) -> List[Rule] {
+  var out: List[Rule] = []
+  for n in f.notes {
+    for start in ["vt.", "validate."] {
+      if n.name.starts_with(start) {
+        out.push(Rule(n.name.slice(start.len(), n.name.len()), n.value, n.line))
+      }
+    }
+  }
+  out
+}
+
+// Whether the struct has any: then its code calls `check`.
+fn has_rules(s: StructDef) -> Bool {
+  for f in s.fields {
+    if rules_of(f).len() > 0 and s.family != model.Union {
+      return true
+    }
+  }
+  false
+}
+
+extend Code {
+  // The method, for a struct that has rules.
+  var fn checking(self, s: StructDef) -> ! {
+    if not has_rules(s) {
+      return
+    }
+    self.count = 0
+    self.line("")
+    self.line("// The rules of the .thrift file. Writing and reading call it.")
+    self.begin("fn check(self) -> !")
+    let fields = self.fields_of(self.file, s)
+    for f in fields {
+      let rules = rules_of(f.def)
+      if rules.len() == 0 or rules.filter(fn(r) => r.name == "skip" and r.value == "true").len() > 0 {
+        continue
+      }
+      if f.optional {
+        let n = self.next()
+        self.begin("match self.{f.name}")
+        self.begin("some(x{n}) ->")
+        self.rules(s, fields, f, f.shape, "x{n}", rules)
+        self.end()
+        let needed = rules.filter(fn(r) => r.name == "not_nil").len() > 0
+        self.line(needed ? "none -> {self.breach(s, f, "must be there")}" : "none -> \{}")
+        self.end()
+      } else {
+        self.rules(s, fields, f, f.shape, "self.{f.name}", rules)
+      }
+    }
+    self.end()
+  }
+
+  private fn breach(self, s: StructDef, f: Field, why: String) -> String {
+    "return Invalid({literal("thrift: {s.name}.{f.def.name} {why}")}, \{{literal(f.def.name)}: {literal(why)}\})"
+  }
+
+  private var fn rules(self, s: StructDef, fields: List[Field], f: Field, shape: Shape, value: String, rules: List[Rule]) -> ! {
+    // Those about what is inside: vt.elem.min_size and so on.
+    var inside: Map[String, List[Rule]] = {}
+    for r in rules {
+      let dot = r.name.find(".") ?? -1
+      if dot > 0 {
+        let part = r.name.slice(0, dot)
+        var of = inside[part] ?? []
+        of.push(Rule(r.name.slice(dot + 1, r.name.len()), r.value, r.line))
+        inside[part] = of
+      } else if r.name != "not_nil" {
+        let test = self.test(s, fields, shape, value, r)
+        self.begin("if {test.wrong}")
+        self.line(self.breach(s, f, test.why))
+        self.end()
+      }
+    }
+    if inside.len() > 0 {
+      self.inside(s, fields, f, shape, value, inside)
+    }
+  }
+
+  private var fn inside(self, s: StructDef, fields: List[Field], f: Field, shape: Shape, value: String, inside: Map[String, List[Rule]]) -> ! {
+    let n = self.next()
+    let elem = inside["elem"] ?? []
+    let key = inside["key"] ?? []
+    let of = inside["value"] ?? []
+    let line = f.def.line
+    let item: Shape? = match shape {
+      ListShape(i) -> i
+      SetShape(i) -> i
+      _ -> none
+    }
+    match item {
+      some(i) -> {
+        if elem.len() == 0 or inside.len() > 1 {
+          return self.no_rule(line, f, "a list or a set has vt.elem only")
+        }
+        self.begin("for x{n} in {value}")
+        self.rules(s, fields, f, i, "x{n}", elem)
+        self.end()
+        return
+      }
+      none -> {}
+    }
+    match shape {
+      MapShape(k, v) -> {
+        if elem.len() > 0 or key.len() + of.len() == 0 {
+          return self.no_rule(line, f, "a map has vt.key and vt.value")
+        }
+        let plain = self.plain_key(k)
+        if plain {
+          self.begin("for {key.len() > 0 ? "k{n}" : "_"}, {of.len() > 0 ? "x{n}" : "_"} in {value}")
+        } else {
+          self.begin("for x{n} in {value}")
+        }
+        // An enum as a key is its number.
+        let mine = match k {
+          EnumShape(file, at) -> {
+            let from = self.program.names[file].stems[self.program.enum_of(file, at).name] ?? ""
+            "{self.reach(file, "{from}_from_number")}(k{n})"
+          }
+          _ -> plain ? "k{n}" : "x{n}.key"
+        }
+        self.rules(s, fields, f, k, mine, key)
+        self.rules(s, fields, f, v, plain ? "x{n}" : "x{n}.value", of)
+        self.end()
+      }
+      _ -> return self.no_rule(line, f, "only lists, sets and maps have something inside")
+    }
+  }
+
+  private fn no_rule(self, line: Int, f: Field, why: String) -> Error {
+    Invalid("{self.program.files[self.file].path}:{line}: a rule of {f.def.name} can't be: {why}")
+  }
+
+  // ------------------------------------------------------------ one rule
+
+  private fn test(self, s: StructDef, fields: List[Field], shape: Shape, value: String, r: Rule) -> Test! {
+    let place = "{self.program.files[self.file].path}:{r.line}: vt.{r.name}"
+    let known: Error = Invalid("{place} isn't a rule for this type")
+    // "name_escape": its value is taken as it is, also with a $ or an @.
+    let plain = r.name.ends_with("_escape")
+    let name = plain ? r.name.slice(0, r.name.len() - 7) : r.name
+
+    if name == "defined_only" {
+      match shape {
+        EnumShape(file, at) -> {
+          let e = self.program.enum_of(file, at)
+          let numbers = e.values.map(fn(v) => "{v.number}")
+          return Test("not [{numbers.join(", ")}].contains({value}.number())", "must be one that {e.name} has")
+        }
+        _ -> return known
+      }
+    }
+
+    let sign = SIGNS[name] ?? ""
+    if sign != "" {
+      let other = self.other(s, fields, shape, r, plain)
+      let mine = is_enum(shape) and not other.starts_with("self.") ? "{value}.number()" : value
+      return Test("{mine} {sign} {other}", "{TEXTS[name] ?? ""} {r.value}")
+    }
+
+    match name {
+      "in", "not_in" -> {
+        let inner = r.value.trim()
+        if not inner.starts_with("[") or not inner.ends_with("]") {
+          return Invalid("{place} needs a list: \"[1, 2]\"")
+        }
+        var all: List[String] = []
+        for part in inner.slice(1, inner.len() - 1).split(",") {
+          all.push(self.plain_value(shape, part.trim(), place)?)
+        }
+        let mine = is_enum(shape) ? "{value}.number()" : value
+        let has = "[{all.join(", ")}].contains({mine})"
+        if name == "in" { Test("not {has}", "must be one of {inner}") } else { Test(has, "can't be one of {inner}") }
+      }
+      "min_size", "max_size" -> {
+        let sized = match shape {
+          BaseShape(kind, _) -> kind == 11
+          EnumShape(_, _), StructShape(_, _) -> false
+          _ -> true
+        }
+        if not sized {
+          return known
+        }
+        let other = self.other(s, fields, program.BaseShape(10, "i64"), r, plain)
+        if name == "min_size" {
+          Test("{value}.len() < {other}", "must have a size of at least {r.value}")
+        } else {
+          Test("{value}.len() > {other}", "must have a size of at most {r.value}")
+        }
+      }
+      "prefix", "suffix", "contains", "not_contains" -> {
+        match shape {
+          BaseShape(_, kind) -> {
+            if kind != "string" {
+              return known
+            }
+            let method = {"prefix": "starts_with", "suffix": "ends_with"}[name] ?? "contains"
+            let other = self.other(s, fields, shape, r, plain)
+            let why = {"prefix": "must begin with", "suffix": "must end with", "contains": "must contain"}[name] ?? "can't contain"
+            Test("{name == "not_contains" ? "" : "not "}{value}.{method}({other})", "{why} {r.value}")
+          }
+          _ -> return known
+        }
+      }
+      "pattern" -> return Invalid("{place}: patterns aren't checked by this package: use min_size, prefix, contains, or check it in the handler")
+      _ -> return Invalid("{place} isn't a rule: they are const, eq, ne, lt, le, gt, ge, in, not_in, min_size, max_size, prefix, suffix, contains, not_contains, defined_only, not_nil, skip, and elem, key and value before another one")
+    }
+  }
+
+  // What a value is compared with: another field, its length, or a value.
+  private fn other(self, s: StructDef, fields: List[Field], shape: Shape, r: Rule, plain: Bool) -> String! {
+    let place = "{self.program.files[self.file].path}:{r.line}: vt.{r.name}"
+    let length = not plain and r.value.starts_with("@len(") and r.value.ends_with(")")
+    let inner = length ? r.value.slice(5, r.value.len() - 1).trim() : r.value
+    if not plain and inner.starts_with("$") {
+      for f in fields {
+        if f.def.name == inner.slice(1, inner.len()) {
+          if f.optional {
+            return Invalid("{place}: {f.def.name} may be missing, so nothing can be compared with it")
+          }
+          return length ? "self.{f.name}.len()" : "self.{f.name}"
+        }
+      }
+      return Invalid("{place}: {s.name} has no field {inner.slice(1, inner.len())}")
+    }
+    if length or not plain and r.value.starts_with("@") {
+      return Invalid("{place}: only @len($field) is known")
+    }
+    self.plain_value(shape, r.value, place)
+  }
+
+  // A value as it stands in a rule: 5, text, PAID.
+  private fn plain_value(self, shape: Shape, text: String, place: String) -> String! {
+    match shape {
+      BaseShape(_, kind) -> {
+        let good = match kind {
+          "string" -> return literal(text)
+          "bool" -> text == "true" or text == "false"
+          "double" -> {
+            match text.to_float() {
+              some(x) -> return "{x}".contains(".") or "{x}".contains("e") ? "{x}" : "{x}.0"
+              none -> false
+            }
+          }
+          "binary", "uuid" -> false
+          _ -> {
+            match text.to_int() {
+              some(n) -> return "{n}"
+              none -> false
+            }
+          }
+        }
+        if good {
+          return text
+        }
+      }
+      EnumShape(file, at) -> {
+        let e = self.program.enum_of(file, at)
+        for v in e.values {
+          if text == v.name or text == "{e.name}.{v.name}" or text == "{v.number}" {
+            return "{v.number}"
+          }
+        }
+      }
+      _ -> {}
+    }
+    Invalid("{place}: {text} isn't a value of this type")
+  }
+}
+
+private type Test {
+  // When it's true, the rule is broken.
+  wrong: String
+  why: String
+}
+
+private fn is_enum(shape: Shape) -> Bool {
+  match shape {
+    EnumShape(_, _) -> true
+    _ -> false
+  }
+}
+
+// Each comparison, turned around: the sign that says it's broken.
+let SIGNS = {"const": "!=", "eq": "!=", "ne": "==", "lt": ">=", "le": ">", "gt": "<=", "ge": "<"}
+
+let TEXTS = {
+  "const": "must be",
+  "eq": "must be",
+  "ne": "can't be",
+  "lt": "must be below",
+  "le": "must be at most",
+  "gt": "must be above",
+  "ge": "must be at least",
+}

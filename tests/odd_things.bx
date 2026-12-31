@@ -1,0 +1,2436 @@
+// Made from odd.thrift by thrift.generate. Change that file and make this one
+// again; changes here would be lost.
+//
+// What other languages can't do, and names that BinX has other plans for.
+
+import thrift
+
+enum Choice {
+  ChoiceNone
+  ChoiceTwo
+  ChoiceFour
+  ChoiceQuatre
+  // A number that this program doesn't know.
+  ChoiceUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      ChoiceNone -> 0
+      ChoiceTwo -> 2
+      ChoiceFour -> 4
+      ChoiceQuatre -> 4
+      ChoiceUnlisted(n) -> n
+    }
+  }
+
+  // As the .thrift file calls it.
+  fn name(self) -> String {
+    match self {
+      ChoiceNone -> "NONE_"
+      ChoiceTwo -> "TWO"
+      ChoiceFour -> "FOUR"
+      ChoiceQuatre -> "QUATRE"
+      ChoiceUnlisted(n) -> "{n}"
+    }
+  }
+}
+
+fn choice_from_number(n: Int) -> Choice {
+  match n {
+    0 -> ChoiceNone
+    2 -> ChoiceTwo
+    4 -> ChoiceFour
+    _ -> ChoiceUnlisted(n)
+  }
+}
+
+fn choice_from_name(name: String) -> Choice? {
+  match name {
+    "NONE_" -> ChoiceNone
+    "TWO" -> ChoiceTwo
+    "FOUR" -> ChoiceFour
+    "QUATRE" -> ChoiceQuatre
+    _ -> none
+  }
+}
+
+// An enum without a 0: a field of it may hold nothing.
+enum Later {
+  LaterSoon
+  // A number that this program doesn't know.
+  LaterUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      LaterSoon -> 1
+      LaterUnlisted(n) -> n
+    }
+  }
+
+  // As the .thrift file calls it.
+  fn name(self) -> String {
+    match self {
+      LaterSoon -> "SOON"
+      LaterUnlisted(n) -> "{n}"
+    }
+  }
+}
+
+fn later_from_number(n: Int) -> Later {
+  match n {
+    1 -> LaterSoon
+    _ -> LaterUnlisted(n)
+  }
+}
+
+fn later_from_name(name: String) -> Later? {
+  match name {
+    "SOON" -> LaterSoon
+    _ -> none
+  }
+}
+
+type Old {
+  id: String = ""
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_old(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_old(data: Bytes) -> Old! {
+  read_old(thrift.reader(data, "binary")?)
+}
+
+fn decode_old_as(data: Bytes, protocol: thrift.Protocol) -> Old! {
+  read_old(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_old(from: thrift.Reader) -> Old! {
+  var r = from
+  let v = r.read_odd_things_old()
+  r.finish()
+  v
+}
+
+// Maps from things that plain JSON has no keys for.
+type Keys {
+  structs: List[thrift.Entry[Old, Int]] = []
+  lists: List[thrift.Entry[List[Int], Int]] = []
+  maps: List[thrift.Entry[Map[Int, Int], Int]] = []
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_keys(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_keys(data: Bytes) -> Keys! {
+  read_keys(thrift.reader(data, "binary")?)
+}
+
+fn decode_keys_as(data: Bytes, protocol: thrift.Protocol) -> Keys! {
+  read_keys(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_keys(from: thrift.Reader) -> Keys! {
+  var r = from
+  let v = r.read_odd_things_keys()
+  r.finish()
+  v
+}
+
+// More fields than one number has bits.
+type Many {
+  f1: Int? = none
+  f2: Int? = none
+  f3: Int? = none
+  f4: Int? = none
+  f5: Int? = none
+  f6: Int? = none
+  f7: Int? = none
+  f8: Int? = none
+  f9: Int? = none
+  f10: Int? = none
+  f11: Int? = none
+  f12: Int? = none
+  f13: Int? = none
+  f14: Int? = none
+  f15: Int? = none
+  f16: Int? = none
+  f17: Int? = none
+  f18: Int? = none
+  f19: Int? = none
+  f20: Int? = none
+  f21: Int? = none
+  f22: Int? = none
+  f23: Int? = none
+  f24: Int? = none
+  f25: Int? = none
+  f26: Int? = none
+  f27: Int? = none
+  f28: Int? = none
+  f29: Int? = none
+  f30: Int? = none
+  f31: Int? = none
+  f32: Int? = none
+  f33: Int? = none
+  f34: Int? = none
+  f35: Int? = none
+  f36: Int? = none
+  f37: Int? = none
+  f38: Int? = none
+  f39: Int? = none
+  f40: Int? = none
+  f41: Int? = none
+  f42: Int? = none
+  f43: Int? = none
+  f44: Int? = none
+  f45: Int? = none
+  f46: Int? = none
+  f47: Int? = none
+  f48: Int? = none
+  f49: Int? = none
+  f50: Int? = none
+  f51: Int? = none
+  f52: Int? = none
+  f53: Int? = none
+  f54: Int? = none
+  f55: Int? = none
+  f56: Int? = none
+  f57: Int? = none
+  f58: Int? = none
+  f59: Int? = none
+  f60: Int? = none
+  f61: Int? = none
+  f62: Int? = none
+  f63: Int? = none
+  f64: Int? = none
+  f65: Int? = none
+  f66: Int? = none
+  f67: Int? = none
+  f68: Int? = none
+  f69: Int? = none
+  f70: Int? = none
+  last: String
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_many(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_many(data: Bytes) -> Many! {
+  read_many(thrift.reader(data, "binary")?)
+}
+
+fn decode_many_as(data: Bytes, protocol: thrift.Protocol) -> Many! {
+  read_many(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_many(from: thrift.Reader) -> Many! {
+  var r = from
+  let v = r.read_odd_things_many()
+  r.finish()
+  v
+}
+
+type Photo {
+  data: Bytes = "none".to_bytes()
+  size: Size? = none
+  shape: Size? = Size(wide: 1)
+  choices: List[Choice] = [ChoiceTwo, ChoiceFour]
+  later: Later? = none
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_photo(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_photo(data: Bytes) -> Photo! {
+  read_photo(thrift.reader(data, "binary")?)
+}
+
+fn decode_photo_as(data: Bytes, protocol: thrift.Protocol) -> Photo! {
+  read_photo(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_photo(from: thrift.Reader) -> Photo! {
+  var r = from
+  let v = r.read_odd_things_photo()
+  r.finish()
+  v
+}
+
+type Size {
+  wide: Int
+  high: Int = 4
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_size(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_size(data: Bytes) -> Size! {
+  read_size(thrift.reader(data, "binary")?)
+}
+
+fn decode_size_as(data: Bytes, protocol: thrift.Protocol) -> Size! {
+  read_size(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_size(from: thrift.Reader) -> Size! {
+  var r = from
+  let v = r.read_odd_things_size()
+  r.finish()
+  v
+}
+
+type Error_ {
+  encode_: String = ""
+  json_: String = ""
+  failure_: String = ""
+  foo_bar: String = ""
+  foo_bar_: String = ""
+  if: String = ""
+  hidden: String = ""
+  http_status: Int = 0
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_error(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_error(data: Bytes) -> Error_! {
+  read_error(thrift.reader(data, "binary")?)
+}
+
+fn decode_error_as(data: Bytes, protocol: thrift.Protocol) -> Error_! {
+  read_error(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_error(from: thrift.Reader) -> Error_! {
+  var r = from
+  let v = r.read_odd_things_error()
+  r.finish()
+  v
+}
+
+enum Match {
+  MatchError(error: Error_)
+  MatchMany(many: List[Match])
+  MatchTree(tree: Tree)
+  // A field that this program doesn't know, by its number.
+  MatchUnlisted(id: Int)
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_match(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_match(data: Bytes) -> Match! {
+  read_match(thrift.reader(data, "binary")?)
+}
+
+fn decode_match_as(data: Bytes, protocol: thrift.Protocol) -> Match! {
+  read_match(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_match(from: thrift.Reader) -> Match! {
+  var r = from
+  let v = r.read_odd_things_match()
+  r.finish()
+  v
+}
+
+type Tree {
+  left: Tree? = none
+  right: Tree? = none
+  leaf: Int = 0
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_tree(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_tree(data: Bytes) -> Tree! {
+  read_tree(thrift.reader(data, "binary")?)
+}
+
+fn decode_tree_as(data: Bytes, protocol: thrift.Protocol) -> Tree! {
+  read_tree(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_tree(from: thrift.Reader) -> Tree! {
+  var r = from
+  let v = r.read_odd_things_tree()
+  r.finish()
+  v
+}
+
+type Failed_ {
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_failed(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+
+  // As a failure, to return from a function.
+  fn failure(self) -> Error {
+    var w = thrift.writer("binary")
+    w.write_odd_things_failed(self)
+    thrift.exception("Failed", "Failed", "odd_things.Failed", w)
+  }
+}
+
+fn decode_failed(data: Bytes) -> Failed_! {
+  read_failed(thrift.reader(data, "binary")?)
+}
+
+fn decode_failed_as(data: Bytes, protocol: thrift.Protocol) -> Failed_! {
+  read_failed(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_failed(from: thrift.Reader) -> Failed_! {
+  var r = from
+  let v = r.read_odd_things_failed()
+  r.finish()
+  v
+}
+
+// The Failed in a failure, when that's what it is.
+fn failed_of(e: Error) -> Failed_? {
+  match thrift.exception_in(e, "odd_things.Failed") {
+    some(data) -> (decode_failed(data) catch _ { none })
+    none -> none
+  }
+}
+
+type Unusual {
+  message: Int = 0
+  why: String = ""
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_unusual(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+
+  // As a failure, to return from a function.
+  fn failure(self) -> Error {
+    var w = thrift.writer("binary")
+    w.write_odd_things_unusual(self)
+    thrift.exception("Failed", self.why, "odd_things.Unusual", w)
+  }
+}
+
+fn decode_unusual(data: Bytes) -> Unusual! {
+  read_unusual(thrift.reader(data, "binary")?)
+}
+
+fn decode_unusual_as(data: Bytes, protocol: thrift.Protocol) -> Unusual! {
+  read_unusual(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_unusual(from: thrift.Reader) -> Unusual! {
+  var r = from
+  let v = r.read_odd_things_unusual()
+  r.finish()
+  v
+}
+
+// The Unusual in a failure, when that's what it is.
+fn unusual_of(e: Error) -> Unusual? {
+  match thrift.exception_in(e, "odd_things.Unusual") {
+    some(data) -> (decode_unusual(data) catch _ { none })
+    none -> none
+  }
+}
+
+// Constants before what they are made of, and binary ones inside.
+fn front() -> Photo {
+  Photo(data: "x".to_bytes(), size: Size(wide: 4))
+}
+
+fn album() -> List[Photo] {
+  [Photo(data: "x".to_bytes(), size: Size(wide: 4)), Photo(data: "y".to_bytes())]
+}
+
+let FOUR: Int = 4
+
+let CHOICES: Map[Int, Int] = {4: 1, 0: 2}
+
+let NOTHING: List[Int] = []
+
+let EMPTY: Map[String, Int] = {}
+
+let EMPTY_ERROR: Error_ = Error_()
+
+let BARE: String = "550e8400-e29b-41d4-a716-446655440000"
+
+// ================================================================ Odd
+
+type OddClient {
+  client: thrift.Client
+
+  fn client_(self, self__: String, choice: Choice, later: Later, error_: Error_, count: Int, w_: String, to_: String) -> String! {
+    ask_odd_client(self.client, self__, choice, later, error_, count, w_, to_)
+  }
+
+  fn nothing(self) -> ! {
+    ask_odd_nothing(self.client)
+  }
+
+  fn fn(self, c_: String) -> Map[String, List[Tree]]! {
+    ask_odd_fn(self.client, c_)
+  }
+}
+
+fn odd_client(client: thrift.Client) -> OddClient {
+  OddClient(client)
+}
+
+// The functions that answer Odd's calls.
+type OddServer {
+  client_: fn(thrift.Call, String, Choice, Later, Error_, Int, String, String) -> String!
+  nothing: fn(thrift.Call) -> !
+  fn: fn(thrift.Call, String) -> Map[String, List[Tree]]!
+}
+
+fn odd_service(s: OddServer) -> thrift.Service {
+  thrift.Service("Odd", [
+    thrift.Method("client", false, fn(c, r, w) => answer_odd_client(c, r, w, s.client_)),
+    thrift.Method("nothing", false, fn(c, r, w) => answer_odd_nothing(c, r, w, s.nothing)),
+    thrift.Method("fn", false, fn(c, r, w) => answer_odd_fn(c, r, w, s.fn)),
+  ])
+}
+
+fn ask_odd_client(to: thrift.Client, self__: String, choice: Choice, later: Later, error_: Error_, count: Int, w_: String, to_: String) -> String! {
+  var w = to.begin("client", false)
+  w.write_odd_things_odd_client_args(OddClientArgs(self__, choice, later, error_, count, w_, to_))
+  var r = to.ask("client", w)
+  let got = r.read_odd_things_odd_client_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("client")
+}
+
+fn answer_odd_client(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, String, Choice, Later, Error_, Int, String, String) -> String!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_odd_things_odd_client_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = OddClientResult()
+  match run(c, args.self, args.choice, args.later, args.error, args.count, args.w, args.to) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_odd_things_odd_client_result(answer)
+  w
+}
+
+fn ask_odd_nothing(to: thrift.Client) -> ! {
+  var w = to.begin("nothing", false)
+  w.write_odd_things_odd_nothing_args(OddNothingArgs())
+  var r = to.ask("nothing", w)
+  let got = r.read_odd_things_odd_nothing_result()
+  r.finish()
+  match got.failure0 {
+    some(x) -> return to.hide(x.failure())
+    none -> {}
+  }
+  match got.failure1 {
+    some(x) -> return to.hide(x.failure())
+    none -> {}
+  }
+}
+
+fn answer_odd_nothing(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call) -> !,
+) -> thrift.Writer! {
+  var r = from
+  let _ = r.read_odd_things_odd_nothing_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = OddNothingResult()
+  match run(c) {
+    ok -> {}
+    err(e) -> {
+      var known = false
+      match failed_of(e) {
+        some(x) -> {
+          answer.failure0 = x
+          known = true
+        }
+        none -> {}
+      }
+      match unusual_of(e) {
+        some(x) -> {
+          answer.failure1 = x
+          known = true
+        }
+        none -> {}
+      }
+      if not known {
+        return e
+      }
+    }
+  }
+  var w = to
+  w.write_odd_things_odd_nothing_result(answer)
+  w
+}
+
+fn ask_odd_fn(to: thrift.Client, c_: String) -> Map[String, List[Tree]]! {
+  var w = to.begin("fn", false)
+  w.write_odd_things_odd_fn_args(OddFnArgs(c_))
+  var r = to.ask("fn", w)
+  let got = r.read_odd_things_odd_fn_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("fn")
+}
+
+fn answer_odd_fn(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, String) -> Map[String, List[Tree]]!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_odd_things_odd_fn_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = OddFnResult()
+  match run(c, args.c) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_odd_things_odd_fn_result(answer)
+  w
+}
+
+// ================================================================ Empty
+
+type EmptyClient {
+  client: thrift.Client
+}
+
+fn empty_client(client: thrift.Client) -> EmptyClient {
+  EmptyClient(client)
+}
+
+// The functions that answer Empty's calls.
+type EmptyServer {
+}
+
+fn empty_service(s: EmptyServer) -> thrift.Service {
+  thrift.Service("Empty", [
+  ])
+}
+
+private type OddClientArgs {
+  self: String = ""
+  choice: Choice = ChoiceNone
+  later: Later
+  error: Error_
+  count: Int = 5
+  w: String = ""
+  to: String = ""
+}
+
+private type OddClientResult {
+  success: String? = none
+}
+
+private type OddNothingArgs {
+}
+
+private type OddNothingResult {
+  failure0: Failed_? = none
+  failure1: Unusual? = none
+}
+
+private type OddFnArgs {
+  c: String = ""
+}
+
+private type OddFnResult {
+  success: Map[String, List[Tree]]? = none
+}
+
+// ================================================================ on the wire
+
+extend thrift.Writer {
+  var fn write_odd_things_old(self, v: Old) {
+    let was = self.open()
+    self.field(11, 1, "id")
+    self.string(v.id)
+    self.close(was)
+  }
+
+  var fn write_odd_things_keys(self, v: Keys) {
+    let was = self.open()
+    self.field(13, 1, "structs")
+    self.map(12, 8, v.structs.len())
+    var had1: Map[String, Bool] = {}
+    for x1 in v.structs {
+      let at1 = self.len()
+      self.write_odd_things_old(x1.key)
+      let key1 = self.since(at1)
+      self.only_once(had1.has(key1))
+      had1[key1] = true
+      self.i32(x1.value)
+    }
+    self.field(13, 2, "lists")
+    self.map(15, 8, v.lists.len())
+    var had2: Map[String, Bool] = {}
+    for x2 in v.lists {
+      let at2 = self.len()
+      self.list(8, x2.key.len())
+      for x3 in x2.key {
+        self.i32(x3)
+      }
+      let key2 = self.since(at2)
+      self.only_once(had2.has(key2))
+      had2[key2] = true
+      self.i32(x2.value)
+    }
+    self.field(13, 3, "maps")
+    self.map(13, 8, v.maps.len())
+    var had4: Map[String, Bool] = {}
+    for x4 in v.maps {
+      let at4 = self.len()
+      self.map(8, 8, x4.key.len())
+      for k5, x5 in x4.key {
+        self.i32(k5)
+        self.i32(x5)
+      }
+      let key4 = self.since(at4)
+      self.only_once(had4.has(key4))
+      had4[key4] = true
+      self.i32(x4.value)
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_many(self, v: Many) {
+    let was = self.open()
+    match v.f1 {
+      some(x) -> {
+        self.field(8, 1, "f1")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f2 {
+      some(x) -> {
+        self.field(8, 2, "f2")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f3 {
+      some(x) -> {
+        self.field(8, 3, "f3")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f4 {
+      some(x) -> {
+        self.field(8, 4, "f4")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f5 {
+      some(x) -> {
+        self.field(8, 5, "f5")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f6 {
+      some(x) -> {
+        self.field(8, 6, "f6")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f7 {
+      some(x) -> {
+        self.field(8, 7, "f7")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f8 {
+      some(x) -> {
+        self.field(8, 8, "f8")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f9 {
+      some(x) -> {
+        self.field(8, 9, "f9")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f10 {
+      some(x) -> {
+        self.field(8, 10, "f10")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f11 {
+      some(x) -> {
+        self.field(8, 11, "f11")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f12 {
+      some(x) -> {
+        self.field(8, 12, "f12")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f13 {
+      some(x) -> {
+        self.field(8, 13, "f13")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f14 {
+      some(x) -> {
+        self.field(8, 14, "f14")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f15 {
+      some(x) -> {
+        self.field(8, 15, "f15")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f16 {
+      some(x) -> {
+        self.field(8, 16, "f16")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f17 {
+      some(x) -> {
+        self.field(8, 17, "f17")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f18 {
+      some(x) -> {
+        self.field(8, 18, "f18")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f19 {
+      some(x) -> {
+        self.field(8, 19, "f19")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f20 {
+      some(x) -> {
+        self.field(8, 20, "f20")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f21 {
+      some(x) -> {
+        self.field(8, 21, "f21")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f22 {
+      some(x) -> {
+        self.field(8, 22, "f22")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f23 {
+      some(x) -> {
+        self.field(8, 23, "f23")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f24 {
+      some(x) -> {
+        self.field(8, 24, "f24")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f25 {
+      some(x) -> {
+        self.field(8, 25, "f25")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f26 {
+      some(x) -> {
+        self.field(8, 26, "f26")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f27 {
+      some(x) -> {
+        self.field(8, 27, "f27")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f28 {
+      some(x) -> {
+        self.field(8, 28, "f28")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f29 {
+      some(x) -> {
+        self.field(8, 29, "f29")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f30 {
+      some(x) -> {
+        self.field(8, 30, "f30")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f31 {
+      some(x) -> {
+        self.field(8, 31, "f31")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f32 {
+      some(x) -> {
+        self.field(8, 32, "f32")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f33 {
+      some(x) -> {
+        self.field(8, 33, "f33")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f34 {
+      some(x) -> {
+        self.field(8, 34, "f34")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f35 {
+      some(x) -> {
+        self.field(8, 35, "f35")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f36 {
+      some(x) -> {
+        self.field(8, 36, "f36")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f37 {
+      some(x) -> {
+        self.field(8, 37, "f37")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f38 {
+      some(x) -> {
+        self.field(8, 38, "f38")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f39 {
+      some(x) -> {
+        self.field(8, 39, "f39")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f40 {
+      some(x) -> {
+        self.field(8, 40, "f40")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f41 {
+      some(x) -> {
+        self.field(8, 41, "f41")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f42 {
+      some(x) -> {
+        self.field(8, 42, "f42")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f43 {
+      some(x) -> {
+        self.field(8, 43, "f43")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f44 {
+      some(x) -> {
+        self.field(8, 44, "f44")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f45 {
+      some(x) -> {
+        self.field(8, 45, "f45")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f46 {
+      some(x) -> {
+        self.field(8, 46, "f46")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f47 {
+      some(x) -> {
+        self.field(8, 47, "f47")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f48 {
+      some(x) -> {
+        self.field(8, 48, "f48")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f49 {
+      some(x) -> {
+        self.field(8, 49, "f49")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f50 {
+      some(x) -> {
+        self.field(8, 50, "f50")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f51 {
+      some(x) -> {
+        self.field(8, 51, "f51")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f52 {
+      some(x) -> {
+        self.field(8, 52, "f52")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f53 {
+      some(x) -> {
+        self.field(8, 53, "f53")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f54 {
+      some(x) -> {
+        self.field(8, 54, "f54")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f55 {
+      some(x) -> {
+        self.field(8, 55, "f55")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f56 {
+      some(x) -> {
+        self.field(8, 56, "f56")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f57 {
+      some(x) -> {
+        self.field(8, 57, "f57")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f58 {
+      some(x) -> {
+        self.field(8, 58, "f58")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f59 {
+      some(x) -> {
+        self.field(8, 59, "f59")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f60 {
+      some(x) -> {
+        self.field(8, 60, "f60")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f61 {
+      some(x) -> {
+        self.field(8, 61, "f61")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f62 {
+      some(x) -> {
+        self.field(8, 62, "f62")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f63 {
+      some(x) -> {
+        self.field(8, 63, "f63")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f64 {
+      some(x) -> {
+        self.field(8, 64, "f64")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f65 {
+      some(x) -> {
+        self.field(8, 65, "f65")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f66 {
+      some(x) -> {
+        self.field(8, 66, "f66")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f67 {
+      some(x) -> {
+        self.field(8, 67, "f67")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f68 {
+      some(x) -> {
+        self.field(8, 68, "f68")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f69 {
+      some(x) -> {
+        self.field(8, 69, "f69")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    match v.f70 {
+      some(x) -> {
+        self.field(8, 70, "f70")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    self.field(11, 71, "last")
+    self.string(v.last)
+    self.close(was)
+  }
+
+  var fn write_odd_things_photo(self, v: Photo) {
+    let was = self.open()
+    self.field(11, 1, "data")
+    self.binary(v.data)
+    match v.size {
+      some(x) -> {
+        self.field(12, 2, "size")
+        self.write_odd_things_size(x)
+      }
+      none -> {}
+    }
+    match v.shape {
+      some(x) -> {
+        self.field(12, 3, "shape")
+        self.write_odd_things_size(x)
+      }
+      none -> {}
+    }
+    self.field(15, 4, "choices")
+    self.list(8, v.choices.len())
+    for x1 in v.choices {
+      self.i32(x1.number())
+    }
+    match v.later {
+      some(x) -> {
+        self.field(8, 5, "later")
+        self.i32(x.number())
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_size(self, v: Size) {
+    let was = self.open()
+    self.field(8, 1, "wide")
+    self.i32(v.wide)
+    self.field(8, 2, "high")
+    self.i32(v.high)
+    self.close(was)
+  }
+
+  var fn write_odd_things_error(self, v: Error_) {
+    let was = self.open()
+    self.field(11, 1, "encode")
+    self.string(v.encode_)
+    self.field(11, 2, "json")
+    self.string(v.json_)
+    self.field(11, 3, "failure")
+    self.string(v.failure_)
+    self.field(11, 4, "fooBar")
+    self.string(v.foo_bar)
+    self.field(11, 5, "foo_bar")
+    self.string(v.foo_bar_)
+    self.field(11, 6, "if")
+    self.string(v.if)
+    self.field(11, 7, "_hidden")
+    self.string(v.hidden)
+    self.field(8, 8, "HTTPStatus")
+    self.i32(v.http_status)
+    self.close(was)
+  }
+
+  var fn write_odd_things_match(self, v: Match) {
+    let was = self.open()
+    match v {
+      MatchError(x) -> {
+        self.field(12, 1, "error")
+        self.write_odd_things_error(x)
+      }
+      MatchMany(x) -> {
+        self.field(15, 2, "many")
+        self.list(12, x.len())
+        for x1 in x {
+          self.write_odd_things_match(x1)
+        }
+      }
+      MatchTree(x) -> {
+        self.field(12, 3, "tree")
+        self.write_odd_things_tree(x)
+      }
+      MatchUnlisted(id) -> self.refuse("Match: this program doesn't know its field {id}")
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_tree(self, v: Tree) {
+    let was = self.open()
+    match v.left {
+      some(x) -> {
+        self.field(12, 1, "left")
+        self.write_odd_things_tree(x)
+      }
+      none -> {}
+    }
+    match v.right {
+      some(x) -> {
+        self.field(12, 2, "right")
+        self.write_odd_things_tree(x)
+      }
+      none -> {}
+    }
+    self.field(8, 3, "leaf")
+    self.i32(v.leaf)
+    self.close(was)
+  }
+
+  var fn write_odd_things_failed(self, v: Failed_) {
+    let was = self.open()
+    self.close(was)
+  }
+
+  var fn write_odd_things_unusual(self, v: Unusual) {
+    let was = self.open()
+    self.field(8, 1, "message")
+    self.i32(v.message)
+    self.field(11, 2, "why")
+    self.string(v.why)
+    self.close(was)
+  }
+
+  var fn write_odd_things_odd_client_args(self, v: OddClientArgs) {
+    let was = self.open()
+    self.field(11, 1, "self")
+    self.string(v.self)
+    self.field(8, 2, "choice")
+    self.i32(v.choice.number())
+    self.field(8, 3, "later")
+    self.i32(v.later.number())
+    self.field(12, 4, "error")
+    self.write_odd_things_error(v.error)
+    self.field(8, 5, "count")
+    self.i32(v.count)
+    self.field(11, 6, "w")
+    self.string(v.w)
+    self.field(11, 7, "to")
+    self.string(v.to)
+    self.close(was)
+  }
+
+  var fn write_odd_things_odd_client_result(self, v: OddClientResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(11, 0, "success")
+        self.string(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_odd_nothing_args(self, v: OddNothingArgs) {
+    let was = self.open()
+    self.close(was)
+  }
+
+  var fn write_odd_things_odd_nothing_result(self, v: OddNothingResult) {
+    let was = self.open()
+    match v.failure0 {
+      some(x) -> {
+        self.field(12, 1, "failure0")
+        self.write_odd_things_failed(x)
+      }
+      none -> {}
+    }
+    match v.failure1 {
+      some(x) -> {
+        self.field(12, 2, "failure1")
+        self.write_odd_things_unusual(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_odd_fn_args(self, v: OddFnArgs) {
+    let was = self.open()
+    self.field(11, 1, "c")
+    self.string(v.c)
+    self.close(was)
+  }
+
+  var fn write_odd_things_odd_fn_result(self, v: OddFnResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(13, 0, "success")
+        self.map(11, 15, x.len())
+        for k1, x1 in x {
+          self.string(k1)
+          self.list(12, x1.len())
+          for x2 in x1 {
+            self.write_odd_things_tree(x2)
+          }
+        }
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+}
+
+extend thrift.Reader {
+  var fn read_odd_things_old(self) -> Old! {
+    let was = self.open(32)
+    var v = Old()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.id = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_keys(self) -> Keys! {
+    let was = self.open(64)
+    var v = Keys()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        45 -> {
+          seen0 = self.once(seen0, 1)
+          let n1 = self.map(12, 8)
+          var v1: List[thrift.Entry[Old, Int]] = []
+          var had1: Map[String, Int] = {}
+          for _ in 0..n1 {
+            let at1 = self.position()
+            let k1 = self.read_odd_things_old()
+            let key1 = self.since(at1)?
+            let x1 = self.i32()
+            match had1[key1] {
+              some(i) -> v1[i] = thrift.Entry(k1, x1)
+              none -> {
+                had1[key1] = v1.len()
+                v1.push(thrift.Entry(k1, x1))
+              }
+            }
+          }
+          v.structs = v1
+        }
+        77 -> {
+          seen0 = self.once(seen0, 2)
+          let n2 = self.map(15, 8)
+          var v2: List[thrift.Entry[List[Int], Int]] = []
+          var had2: Map[String, Int] = {}
+          for _ in 0..n2 {
+            let at2 = self.position()
+            let n3 = self.list(8)
+            var v3: List[Int] = []
+            for _ in 0..n3 {
+              let x3 = self.i32()
+              v3.push(x3)
+            }
+            let k2 = v3
+            let key2 = self.since(at2)?
+            let x2 = self.i32()
+            match had2[key2] {
+              some(i) -> v2[i] = thrift.Entry(k2, x2)
+              none -> {
+                had2[key2] = v2.len()
+                v2.push(thrift.Entry(k2, x2))
+              }
+            }
+          }
+          v.lists = v2
+        }
+        109 -> {
+          seen0 = self.once(seen0, 4)
+          let n4 = self.map(13, 8)
+          var v4: List[thrift.Entry[Map[Int, Int], Int]] = []
+          var had4: Map[String, Int] = {}
+          for _ in 0..n4 {
+            let at4 = self.position()
+            let n5 = self.map(8, 8)
+            var v5: Map[Int, Int] = {}
+            for _ in 0..n5 {
+              let k5 = self.i32()
+              let x5 = self.i32()
+              v5[k5] = x5
+            }
+            let k4 = v5
+            let key4 = self.since(at4)?
+            let x4 = self.i32()
+            match had4[key4] {
+              some(i) -> v4[i] = thrift.Entry(k4, x4)
+              none -> {
+                had4[key4] = v4.len()
+                v4.push(thrift.Entry(k4, x4))
+              }
+            }
+          }
+          v.maps = v4
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_many(self) -> Many! {
+    let was = self.open(1152)
+    var f0: Int? = none
+    var f1: Int? = none
+    var f2: Int? = none
+    var f3: Int? = none
+    var f4: Int? = none
+    var f5: Int? = none
+    var f6: Int? = none
+    var f7: Int? = none
+    var f8: Int? = none
+    var f9: Int? = none
+    var f10: Int? = none
+    var f11: Int? = none
+    var f12: Int? = none
+    var f13: Int? = none
+    var f14: Int? = none
+    var f15: Int? = none
+    var f16: Int? = none
+    var f17: Int? = none
+    var f18: Int? = none
+    var f19: Int? = none
+    var f20: Int? = none
+    var f21: Int? = none
+    var f22: Int? = none
+    var f23: Int? = none
+    var f24: Int? = none
+    var f25: Int? = none
+    var f26: Int? = none
+    var f27: Int? = none
+    var f28: Int? = none
+    var f29: Int? = none
+    var f30: Int? = none
+    var f31: Int? = none
+    var f32: Int? = none
+    var f33: Int? = none
+    var f34: Int? = none
+    var f35: Int? = none
+    var f36: Int? = none
+    var f37: Int? = none
+    var f38: Int? = none
+    var f39: Int? = none
+    var f40: Int? = none
+    var f41: Int? = none
+    var f42: Int? = none
+    var f43: Int? = none
+    var f44: Int? = none
+    var f45: Int? = none
+    var f46: Int? = none
+    var f47: Int? = none
+    var f48: Int? = none
+    var f49: Int? = none
+    var f50: Int? = none
+    var f51: Int? = none
+    var f52: Int? = none
+    var f53: Int? = none
+    var f54: Int? = none
+    var f55: Int? = none
+    var f56: Int? = none
+    var f57: Int? = none
+    var f58: Int? = none
+    var f59: Int? = none
+    var f60: Int? = none
+    var f61: Int? = none
+    var f62: Int? = none
+    var f63: Int? = none
+    var f64: Int? = none
+    var f65: Int? = none
+    var f66: Int? = none
+    var f67: Int? = none
+    var f68: Int? = none
+    var f69: Int? = none
+    var f70: String = ""
+    var seen0 = 0
+    var seen1 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        40 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.i32()
+        }
+        104 -> {
+          seen0 = self.once(seen0, 4)
+          f2 = self.i32()
+        }
+        136 -> {
+          seen0 = self.once(seen0, 8)
+          f3 = self.i32()
+        }
+        168 -> {
+          seen0 = self.once(seen0, 16)
+          f4 = self.i32()
+        }
+        200 -> {
+          seen0 = self.once(seen0, 32)
+          f5 = self.i32()
+        }
+        232 -> {
+          seen0 = self.once(seen0, 64)
+          f6 = self.i32()
+        }
+        264 -> {
+          seen0 = self.once(seen0, 128)
+          f7 = self.i32()
+        }
+        296 -> {
+          seen0 = self.once(seen0, 256)
+          f8 = self.i32()
+        }
+        328 -> {
+          seen0 = self.once(seen0, 512)
+          f9 = self.i32()
+        }
+        360 -> {
+          seen0 = self.once(seen0, 1024)
+          f10 = self.i32()
+        }
+        392 -> {
+          seen0 = self.once(seen0, 2048)
+          f11 = self.i32()
+        }
+        424 -> {
+          seen0 = self.once(seen0, 4096)
+          f12 = self.i32()
+        }
+        456 -> {
+          seen0 = self.once(seen0, 8192)
+          f13 = self.i32()
+        }
+        488 -> {
+          seen0 = self.once(seen0, 16384)
+          f14 = self.i32()
+        }
+        520 -> {
+          seen0 = self.once(seen0, 32768)
+          f15 = self.i32()
+        }
+        552 -> {
+          seen0 = self.once(seen0, 65536)
+          f16 = self.i32()
+        }
+        584 -> {
+          seen0 = self.once(seen0, 131072)
+          f17 = self.i32()
+        }
+        616 -> {
+          seen0 = self.once(seen0, 262144)
+          f18 = self.i32()
+        }
+        648 -> {
+          seen0 = self.once(seen0, 524288)
+          f19 = self.i32()
+        }
+        680 -> {
+          seen0 = self.once(seen0, 1048576)
+          f20 = self.i32()
+        }
+        712 -> {
+          seen0 = self.once(seen0, 2097152)
+          f21 = self.i32()
+        }
+        744 -> {
+          seen0 = self.once(seen0, 4194304)
+          f22 = self.i32()
+        }
+        776 -> {
+          seen0 = self.once(seen0, 8388608)
+          f23 = self.i32()
+        }
+        808 -> {
+          seen0 = self.once(seen0, 16777216)
+          f24 = self.i32()
+        }
+        840 -> {
+          seen0 = self.once(seen0, 33554432)
+          f25 = self.i32()
+        }
+        872 -> {
+          seen0 = self.once(seen0, 67108864)
+          f26 = self.i32()
+        }
+        904 -> {
+          seen0 = self.once(seen0, 134217728)
+          f27 = self.i32()
+        }
+        936 -> {
+          seen0 = self.once(seen0, 268435456)
+          f28 = self.i32()
+        }
+        968 -> {
+          seen0 = self.once(seen0, 536870912)
+          f29 = self.i32()
+        }
+        1000 -> {
+          seen0 = self.once(seen0, 1073741824)
+          f30 = self.i32()
+        }
+        1032 -> {
+          seen0 = self.once(seen0, 2147483648)
+          f31 = self.i32()
+        }
+        1064 -> {
+          seen0 = self.once(seen0, 4294967296)
+          f32 = self.i32()
+        }
+        1096 -> {
+          seen0 = self.once(seen0, 8589934592)
+          f33 = self.i32()
+        }
+        1128 -> {
+          seen0 = self.once(seen0, 17179869184)
+          f34 = self.i32()
+        }
+        1160 -> {
+          seen0 = self.once(seen0, 34359738368)
+          f35 = self.i32()
+        }
+        1192 -> {
+          seen0 = self.once(seen0, 68719476736)
+          f36 = self.i32()
+        }
+        1224 -> {
+          seen0 = self.once(seen0, 137438953472)
+          f37 = self.i32()
+        }
+        1256 -> {
+          seen0 = self.once(seen0, 274877906944)
+          f38 = self.i32()
+        }
+        1288 -> {
+          seen0 = self.once(seen0, 549755813888)
+          f39 = self.i32()
+        }
+        1320 -> {
+          seen0 = self.once(seen0, 1099511627776)
+          f40 = self.i32()
+        }
+        1352 -> {
+          seen0 = self.once(seen0, 2199023255552)
+          f41 = self.i32()
+        }
+        1384 -> {
+          seen0 = self.once(seen0, 4398046511104)
+          f42 = self.i32()
+        }
+        1416 -> {
+          seen0 = self.once(seen0, 8796093022208)
+          f43 = self.i32()
+        }
+        1448 -> {
+          seen0 = self.once(seen0, 17592186044416)
+          f44 = self.i32()
+        }
+        1480 -> {
+          seen0 = self.once(seen0, 35184372088832)
+          f45 = self.i32()
+        }
+        1512 -> {
+          seen0 = self.once(seen0, 70368744177664)
+          f46 = self.i32()
+        }
+        1544 -> {
+          seen0 = self.once(seen0, 140737488355328)
+          f47 = self.i32()
+        }
+        1576 -> {
+          seen0 = self.once(seen0, 281474976710656)
+          f48 = self.i32()
+        }
+        1608 -> {
+          seen0 = self.once(seen0, 562949953421312)
+          f49 = self.i32()
+        }
+        1640 -> {
+          seen0 = self.once(seen0, 1125899906842624)
+          f50 = self.i32()
+        }
+        1672 -> {
+          seen0 = self.once(seen0, 2251799813685248)
+          f51 = self.i32()
+        }
+        1704 -> {
+          seen0 = self.once(seen0, 4503599627370496)
+          f52 = self.i32()
+        }
+        1736 -> {
+          seen0 = self.once(seen0, 9007199254740992)
+          f53 = self.i32()
+        }
+        1768 -> {
+          seen0 = self.once(seen0, 18014398509481984)
+          f54 = self.i32()
+        }
+        1800 -> {
+          seen0 = self.once(seen0, 36028797018963968)
+          f55 = self.i32()
+        }
+        1832 -> {
+          seen0 = self.once(seen0, 72057594037927936)
+          f56 = self.i32()
+        }
+        1864 -> {
+          seen0 = self.once(seen0, 144115188075855872)
+          f57 = self.i32()
+        }
+        1896 -> {
+          seen0 = self.once(seen0, 288230376151711744)
+          f58 = self.i32()
+        }
+        1928 -> {
+          seen0 = self.once(seen0, 576460752303423488)
+          f59 = self.i32()
+        }
+        1960 -> {
+          seen1 = self.once(seen1, 1)
+          f60 = self.i32()
+        }
+        1992 -> {
+          seen1 = self.once(seen1, 2)
+          f61 = self.i32()
+        }
+        2024 -> {
+          seen1 = self.once(seen1, 4)
+          f62 = self.i32()
+        }
+        2056 -> {
+          seen1 = self.once(seen1, 8)
+          f63 = self.i32()
+        }
+        2088 -> {
+          seen1 = self.once(seen1, 16)
+          f64 = self.i32()
+        }
+        2120 -> {
+          seen1 = self.once(seen1, 32)
+          f65 = self.i32()
+        }
+        2152 -> {
+          seen1 = self.once(seen1, 64)
+          f66 = self.i32()
+        }
+        2184 -> {
+          seen1 = self.once(seen1, 128)
+          f67 = self.i32()
+        }
+        2216 -> {
+          seen1 = self.once(seen1, 256)
+          f68 = self.i32()
+        }
+        2248 -> {
+          seen1 = self.once(seen1, 512)
+          f69 = self.i32()
+        }
+        2283 -> {
+          seen1 = self.once(seen1, 1024)
+          f70 = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    if seen1 & 1024 == 0 {
+      return self.missing("Many", "last")
+    }
+    Many(f1: f0, f2: f1, f3: f2, f4: f3, f5: f4, f6: f5, f7: f6, f8: f7, f9: f8, f10: f9, f11: f10, f12: f11, f13: f12, f14: f13, f15: f14, f16: f15, f17: f16, f18: f17, f19: f18, f20: f19, f21: f20, f22: f21, f23: f22, f24: f23, f25: f24, f26: f25, f27: f26, f28: f27, f29: f28, f30: f29, f31: f30, f32: f31, f33: f32, f34: f33, f35: f34, f36: f35, f37: f36, f38: f37, f39: f38, f40: f39, f41: f40, f42: f41, f43: f42, f44: f43, f45: f44, f46: f45, f47: f46, f48: f47, f49: f48, f50: f49, f51: f50, f52: f51, f53: f52, f54: f53, f55: f54, f56: f55, f57: f56, f58: f57, f59: f58, f60: f59, f61: f60, f62: f61, f63: f62, f64: f63, f65: f64, f66: f65, f67: f66, f68: f67, f69: f68, f70: f69, last: f70)
+  }
+
+  var fn read_odd_things_photo(self) -> Photo! {
+    let was = self.open(96)
+    var v = Photo()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.data = self.binary()
+        }
+        76 -> {
+          seen0 = self.once(seen0, 2)
+          v.size = self.read_odd_things_size()
+        }
+        108 -> {
+          seen0 = self.once(seen0, 4)
+          v.shape = self.read_odd_things_size()
+        }
+        143 -> {
+          seen0 = self.once(seen0, 8)
+          let n1 = self.list(8)
+          var v1: List[Choice] = []
+          for _ in 0..n1 {
+            let n2 = self.i32()
+            let x1 = choice_from_number(n2)
+            v1.push(x1)
+          }
+          v.choices = v1
+        }
+        168 -> {
+          seen0 = self.once(seen0, 16)
+          let n3 = self.i32()
+          v.later = later_from_number(n3)
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_size(self) -> Size! {
+    let was = self.open(48)
+    var f0: Int = 0
+    var f1: Int = 4
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        40 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    if seen0 & 1 == 0 {
+      return self.missing("Size", "wide")
+    }
+    Size(wide: f0, high: f1)
+  }
+
+  var fn read_odd_things_error(self) -> Error_! {
+    let was = self.open(144)
+    var v = Error_()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.encode_ = self.string()
+        }
+        75 -> {
+          seen0 = self.once(seen0, 2)
+          v.json_ = self.string()
+        }
+        107 -> {
+          seen0 = self.once(seen0, 4)
+          v.failure_ = self.string()
+        }
+        139 -> {
+          seen0 = self.once(seen0, 8)
+          v.foo_bar = self.string()
+        }
+        171 -> {
+          seen0 = self.once(seen0, 16)
+          v.foo_bar_ = self.string()
+        }
+        203 -> {
+          seen0 = self.once(seen0, 32)
+          v.if = self.string()
+        }
+        235 -> {
+          seen0 = self.once(seen0, 64)
+          v.hidden = self.string()
+        }
+        264 -> {
+          seen0 = self.once(seen0, 128)
+          v.http_status = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_match(self) -> Match! {
+    let was = self.open(48)
+    var got: Match? = none
+    var count = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        44 -> {
+          let x = self.read_odd_things_error()
+          got = MatchError(x)
+        }
+        79 -> {
+          let n1 = self.list(12)
+          var v1: List[Match] = []
+          for _ in 0..n1 {
+            let x1 = self.read_odd_things_match()
+            v1.push(x1)
+          }
+          let x = v1
+          got = MatchMany(x)
+        }
+        108 -> {
+          let x = self.read_odd_things_tree()
+          got = MatchTree(x)
+        }
+        _ -> {
+          self.skip(f)
+          got = MatchUnlisted(f >> 5)
+        }
+      }
+      count += 1
+    }
+    self.close(was)
+    if count == 1 {
+      match got {
+        some(v) -> return v
+        none -> {}
+      }
+    }
+    self.wrong("Match with {count} fields: a union has one")
+  }
+
+  var fn read_odd_things_tree(self) -> Tree! {
+    let was = self.open(64)
+    var v = Tree()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        44 -> {
+          seen0 = self.once(seen0, 1)
+          v.left = self.read_odd_things_tree()
+        }
+        76 -> {
+          seen0 = self.once(seen0, 2)
+          v.right = self.read_odd_things_tree()
+        }
+        104 -> {
+          seen0 = self.once(seen0, 4)
+          v.leaf = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_failed(self) -> Failed_! {
+    let was = self.open(16)
+    var v = Failed_()
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_unusual(self) -> Unusual! {
+    let was = self.open(48)
+    var v = Unusual()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        40 -> {
+          seen0 = self.once(seen0, 1)
+          v.message = self.i32()
+        }
+        75 -> {
+          seen0 = self.once(seen0, 2)
+          v.why = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_odd_client_args(self) -> OddClientArgs! {
+    let was = self.open(128)
+    var f0: String = ""
+    var f1: Choice = ChoiceNone
+    var f2: Later? = none
+    var f3: Error_? = none
+    var f4: Int = 5
+    var f5: String = ""
+    var f6: String = ""
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.string()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          let n1 = self.i32()
+          f1 = choice_from_number(n1)
+        }
+        104 -> {
+          seen0 = self.once(seen0, 4)
+          let n2 = self.i32()
+          f2 = later_from_number(n2)
+        }
+        140 -> {
+          seen0 = self.once(seen0, 8)
+          f3 = self.read_odd_things_error()
+        }
+        168 -> {
+          seen0 = self.once(seen0, 16)
+          f4 = self.i32()
+        }
+        203 -> {
+          seen0 = self.once(seen0, 32)
+          f5 = self.string()
+        }
+        235 -> {
+          seen0 = self.once(seen0, 64)
+          f6 = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    let r2 = match f2 {
+      some(x) -> x
+      none -> return self.missing("Odd client Args", "later")
+    }
+    let r3 = match f3 {
+      some(x) -> x
+      none -> return self.missing("Odd client Args", "error")
+    }
+    OddClientArgs(self: f0, choice: f1, later: r2, error: r3, count: f4, w: f5, to: f6)
+  }
+
+  var fn read_odd_things_odd_client_result(self) -> OddClientResult! {
+    let was = self.open(32)
+    var v = OddClientResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        11 -> {
+          seen0 = self.once(seen0, 1)
+          v.success = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_odd_nothing_args(self) -> OddNothingArgs! {
+    let was = self.open(16)
+    var v = OddNothingArgs()
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_odd_nothing_result(self) -> OddNothingResult! {
+    let was = self.open(48)
+    var v = OddNothingResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        44 -> {
+          seen0 = self.once(seen0, 1)
+          v.failure0 = self.read_odd_things_failed()
+        }
+        76 -> {
+          seen0 = self.once(seen0, 2)
+          v.failure1 = self.read_odd_things_unusual()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_odd_fn_args(self) -> OddFnArgs! {
+    let was = self.open(32)
+    var v = OddFnArgs()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.c = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_odd_things_odd_fn_result(self) -> OddFnResult! {
+    let was = self.open(32)
+    var v = OddFnResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        13 -> {
+          seen0 = self.once(seen0, 1)
+          let n1 = self.map(11, 15)
+          var v1: Map[String, List[Tree]] = {}
+          for _ in 0..n1 {
+            let k1 = self.string()
+            let n2 = self.list(12)
+            var v2: List[Tree] = []
+            for _ in 0..n2 {
+              let x2 = self.read_odd_things_tree()
+              v2.push(x2)
+            }
+            let x1 = v2
+            v1[k1] = x1
+          }
+          v.success = v1
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+}
