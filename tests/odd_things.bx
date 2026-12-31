@@ -572,6 +572,85 @@ fn unusual_of(e: Error) -> Unusual? {
   }
 }
 
+type Words {
+  none_: Int = 0
+  null_: Int = 0
+  nil_: Int = 0
+  where: Int = 0
+  type: Int = 0
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_words(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_words(data: Bytes) -> Words! {
+  read_words(thrift.reader(data, "binary")?)
+}
+
+fn decode_words_as(data: Bytes, protocol: thrift.Protocol) -> Words! {
+  read_words(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_words(from: thrift.Reader) -> Words! {
+  var r = from
+  let v = r.read_odd_things_words()
+  r.finish()
+  v
+}
+
+enum OneWord {
+  OneWordNone(none_: Int)
+  OneWordMatch(match: Int)
+  // A field that this program doesn't know, by its number.
+  OneWordUnlisted(id: Int)
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_odd_things_one_word(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_one_word(data: Bytes) -> OneWord! {
+  read_one_word(thrift.reader(data, "binary")?)
+}
+
+fn decode_one_word_as(data: Bytes, protocol: thrift.Protocol) -> OneWord! {
+  read_one_word(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_one_word(from: thrift.Reader) -> OneWord! {
+  var r = from
+  let v = r.read_odd_things_one_word()
+  r.finish()
+  v
+}
+
 // Constants before what they are made of, and binary ones inside.
 fn front() -> Photo {
   Photo(data: "x".to_bytes(), size: Size(wide: 4))
@@ -779,6 +858,151 @@ fn empty_service(s: EmptyServer) -> thrift.Service {
   ])
 }
 
+// ================================================================ WordsOfBinx
+
+type WordsOfBinxClient {
+  client: thrift.Client
+
+  fn none_(self, none_: Int) -> Int! {
+    ask_words_of_binx_none(self.client, none_)
+  }
+
+  fn where_(self, where_: Int) -> Int! {
+    ask_words_of_binx_where(self.client, where_)
+  }
+
+  fn interface_(self) -> Int! {
+    ask_words_of_binx_interface(self.client)
+  }
+}
+
+fn words_of_binx_client(client: thrift.Client) -> WordsOfBinxClient {
+  WordsOfBinxClient(client)
+}
+
+// The functions that answer WordsOfBinx's calls.
+type WordsOfBinxServer {
+  none_: fn(thrift.Call, Int) -> Int!
+  where_: fn(thrift.Call, Int) -> Int!
+  interface_: fn(thrift.Call) -> Int!
+}
+
+fn words_of_binx_service(s: WordsOfBinxServer) -> thrift.Service {
+  thrift.Service("WordsOfBinx", [
+    thrift.Method("none", false, fn(c, r, w) => answer_words_of_binx_none(c, r, w, s.none_)),
+    thrift.Method("where", false, fn(c, r, w) => answer_words_of_binx_where(c, r, w, s.where_)),
+    thrift.Method("interface", false, fn(c, r, w) => answer_words_of_binx_interface(c, r, w, s.interface_)),
+  ])
+}
+
+fn ask_words_of_binx_none(to: thrift.Client, none_: Int) -> Int! {
+  var w = to.begin("none", false)
+  w.write_odd_things_words_of_binx_none_args(WordsOfBinxNoneArgs(none_))
+  var r = to.ask("none", w)
+  let got = r.read_odd_things_words_of_binx_none_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("none")
+}
+
+fn answer_words_of_binx_none(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, Int) -> Int!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_odd_things_words_of_binx_none_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = WordsOfBinxNoneResult()
+  match run(c, args.none_) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_odd_things_words_of_binx_none_result(answer)
+  w
+}
+
+fn ask_words_of_binx_where(to: thrift.Client, where_: Int) -> Int! {
+  var w = to.begin("where", false)
+  w.write_odd_things_words_of_binx_where_args(WordsOfBinxWhereArgs(where_))
+  var r = to.ask("where", w)
+  let got = r.read_odd_things_words_of_binx_where_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("where")
+}
+
+fn answer_words_of_binx_where(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, Int) -> Int!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_odd_things_words_of_binx_where_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = WordsOfBinxWhereResult()
+  match run(c, args.where) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_odd_things_words_of_binx_where_result(answer)
+  w
+}
+
+fn ask_words_of_binx_interface(to: thrift.Client) -> Int! {
+  var w = to.begin("interface", false)
+  w.write_odd_things_words_of_binx_interface_args(WordsOfBinxInterfaceArgs())
+  var r = to.ask("interface", w)
+  let got = r.read_odd_things_words_of_binx_interface_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("interface")
+}
+
+fn answer_words_of_binx_interface(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call) -> Int!,
+) -> thrift.Writer! {
+  var r = from
+  let _ = r.read_odd_things_words_of_binx_interface_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = WordsOfBinxInterfaceResult()
+  match run(c) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_odd_things_words_of_binx_interface_result(answer)
+  w
+}
+
 private type OddClientArgs {
   self: String = ""
   choice: Choice = ChoiceNone
@@ -807,6 +1031,29 @@ private type OddFnArgs {
 
 private type OddFnResult {
   success: Map[String, List[Tree]]? = none
+}
+
+private type WordsOfBinxNoneArgs {
+  none_: Int = 0
+}
+
+private type WordsOfBinxNoneResult {
+  success: Int? = none
+}
+
+private type WordsOfBinxWhereArgs {
+  where: Int = 0
+}
+
+private type WordsOfBinxWhereResult {
+  success: Int? = none
+}
+
+private type WordsOfBinxInterfaceArgs {
+}
+
+private type WordsOfBinxInterfaceResult {
+  success: Int? = none
 }
 
 // ================================================================ on the wire
@@ -1482,6 +1729,37 @@ extend thrift.Writer {
     self.close(was)
   }
 
+  var fn write_odd_things_words(self, v: Words) {
+    let was = self.open()
+    self.field(8, 1, "none")
+    self.i32(v.none_)
+    self.field(8, 2, "null")
+    self.i32(v.null_)
+    self.field(8, 3, "nil")
+    self.i32(v.nil_)
+    self.field(8, 4, "where")
+    self.i32(v.where)
+    self.field(8, 5, "type")
+    self.i32(v.type)
+    self.close(was)
+  }
+
+  var fn write_odd_things_one_word(self, v: OneWord) {
+    let was = self.open()
+    match v {
+      OneWordNone(x) -> {
+        self.field(8, 1, "none")
+        self.i32(x)
+      }
+      OneWordMatch(x) -> {
+        self.field(8, 2, "match")
+        self.i32(x)
+      }
+      OneWordUnlisted(id) -> self.refuse("OneWord: this program doesn't know its field {id}")
+    }
+    self.close(was)
+  }
+
   var fn write_odd_things_odd_client_args(self, v: OddClientArgs) {
     let was = self.open()
     self.field(11, 1, "self")
@@ -1557,6 +1835,61 @@ extend thrift.Writer {
             self.write_odd_things_tree(x2)
           }
         }
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_words_of_binx_none_args(self, v: WordsOfBinxNoneArgs) {
+    let was = self.open()
+    self.field(8, 1, "none")
+    self.i32(v.none_)
+    self.close(was)
+  }
+
+  var fn write_odd_things_words_of_binx_none_result(self, v: WordsOfBinxNoneResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(8, 0, "success")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_words_of_binx_where_args(self, v: WordsOfBinxWhereArgs) {
+    let was = self.open()
+    self.field(8, 1, "where")
+    self.i32(v.where)
+    self.close(was)
+  }
+
+  var fn write_odd_things_words_of_binx_where_result(self, v: WordsOfBinxWhereResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(8, 0, "success")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_odd_things_words_of_binx_interface_args(self, v: WordsOfBinxInterfaceArgs) {
+    let was = self.open()
+    self.close(was)
+  }
+
+  var fn write_odd_things_words_of_binx_interface_result(self, v: WordsOfBinxInterfaceResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(8, 0, "success")
+        self.i32(x)
       }
       none -> {}
     }
@@ -2278,6 +2611,78 @@ extend thrift.Reader {
     Unusual(message: f0, why: f1)
   }
 
+  var fn read_odd_things_words(self) -> Words! {
+    let was = self.open(96)
+    var f0: Int = 0
+    var f1: Int = 0
+    var f2: Int = 0
+    var f3: Int = 0
+    var f4: Int = 0
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        40 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.i32()
+        }
+        104 -> {
+          seen0 = self.once(seen0, 4)
+          f2 = self.i32()
+        }
+        136 -> {
+          seen0 = self.once(seen0, 8)
+          f3 = self.i32()
+        }
+        168 -> {
+          seen0 = self.once(seen0, 16)
+          f4 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    Words(none_: f0, null_: f1, nil_: f2, where: f3, type: f4)
+  }
+
+  var fn read_odd_things_one_word(self) -> OneWord! {
+    let was = self.open(48)
+    var got: OneWord? = none
+    var count = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        40 -> {
+          let x = self.i32()
+          got = OneWordNone(x)
+        }
+        72 -> {
+          let x = self.i32()
+          got = OneWordMatch(x)
+        }
+        _ -> {
+          self.skip(f)
+          got = OneWordUnlisted(f >> 5)
+        }
+      }
+      count += 1
+    }
+    self.close(was)
+    if count == 1 {
+      match got {
+        some(v) -> return v
+        none -> {}
+      }
+    }
+    self.wrong("OneWord with {count} fields: a union has one")
+  }
+
   var fn read_odd_things_odd_client_args(self) -> OddClientArgs! {
     let was = self.open(128)
     var f0: String = ""
@@ -2442,5 +2847,113 @@ extend thrift.Reader {
     }
     self.close(was)
     OddFnResult(success: f0)
+  }
+
+  var fn read_odd_things_words_of_binx_none_args(self) -> WordsOfBinxNoneArgs! {
+    let was = self.open(32)
+    var f0: Int = 0
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        40 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    WordsOfBinxNoneArgs(none_: f0)
+  }
+
+  var fn read_odd_things_words_of_binx_none_result(self) -> WordsOfBinxNoneResult! {
+    let was = self.open(32)
+    var f0: Int? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        8 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    WordsOfBinxNoneResult(success: f0)
+  }
+
+  var fn read_odd_things_words_of_binx_where_args(self) -> WordsOfBinxWhereArgs! {
+    let was = self.open(32)
+    var f0: Int = 0
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        40 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    WordsOfBinxWhereArgs(where: f0)
+  }
+
+  var fn read_odd_things_words_of_binx_where_result(self) -> WordsOfBinxWhereResult! {
+    let was = self.open(32)
+    var f0: Int? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        8 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    WordsOfBinxWhereResult(success: f0)
+  }
+
+  var fn read_odd_things_words_of_binx_interface_args(self) -> WordsOfBinxInterfaceArgs! {
+    let was = self.open(16)
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    WordsOfBinxInterfaceArgs()
+  }
+
+  var fn read_odd_things_words_of_binx_interface_result(self) -> WordsOfBinxInterfaceResult! {
+    let was = self.open(32)
+    var f0: Int? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        8 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    WordsOfBinxInterfaceResult(success: f0)
   }
 }

@@ -1,0 +1,88 @@
+/*
+  damaged_test: thousands of messages with a few bytes changed, added, missing or cut,
+  and a server that gets bytes at random. A reader refuses them or understands something
+  else; a server goes on for everybody else.
+*/
+
+import crypto
+import handlers
+import net
+import shared
+import shop_thrift
+import thrift
+
+let ID = "550e8400-e29b-41d4-a716-446655440000"
+
+private fn pick(most: Int) -> Int {
+  let b = crypto.random_bytes(3)
+  (b.byte(0) * 65_536 + b.byte(1) * 256 + b.byte(2)) % most
+}
+
+private fn damaged(data: Bytes) -> Bytes {
+  var out = data.to_list()
+  for _ in 0..pick(4) + 1 {
+    let at = pick(out.len())
+    match pick(5) {
+      0 -> out[at] = pick(256)
+      1 -> out.insert(at, pick(256))
+      2 -> if out.len() > 1 {
+        out.remove_at(at)
+      }
+      3 -> out[at] = pick(2) * 255
+      _ -> if at > 0 {
+        out.truncate(at)
+      }
+    }
+  }
+  out.to_bytes()
+}
+
+private fn order() -> shop_thrift.Order {
+  shop_thrift.Order(id: ID, lines: [shop_thrift.Line("latte", 525), shop_thrift.Line("croissant", 725)], note: "é")
+}
+
+fn test_damaged_messages_are_failures() -> ! {
+  var refused = 0
+  for how in [thrift.Binary, thrift.Compact, thrift.Json] {
+    let good = order().encode_as(how)
+    for _ in 0..4_000 {
+      match shop_thrift.decode_order_as(damaged(good), how) {
+        ok(_) -> {}
+        err(_) -> refused += 1
+      }
+    }
+  }
+  assert(refused > 3_000, "{refused}")
+}
+
+// Beginnings that each protocol and transport knows, and then anything.
+fn test_a_server_that_gets_anything() -> ! {
+  let s = thrift.server().service(shop_thrift.shop_service(handlers.handlers(shared.number(0)))).start(26610)
+  let starts: List[List[Int]] = [
+    [],
+    [128, 1, 0, 1],
+    [0, 0, 0, 32],
+    [0, 0, 0, 32, 128, 1, 0, 1, 0, 0, 0, 11],
+    [130, 33],
+    [0, 0, 0, 32, 15, 255, 0, 0],
+    [0, 0, 0, 32, 130, 33],
+    [91, 49, 44],
+    [120, 156],
+    [80, 79, 83, 84, 32, 47, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10],
+  ]
+  for i in 0..400 {
+    let c = net.connect_within("127.0.0.1", 26610, 2_000)
+    let begin = Bytes.from_list(starts[i % starts.len()]) ?? "".to_bytes()
+    c.write_bytes(begin + crypto.random_bytes(pick(200) + 1))
+    c.close()
+  }
+
+  let c = thrift.dial("127.0.0.1:26610").connect()
+  let shop = shop_thrift.shop_client(c)
+  match shop.get_order(ID) {
+    ok(_) -> {}
+    err(e) -> assert(not e.message.contains("closed") and not e.message.contains("connect"), e.message)
+  }
+  c.close()
+  s.stop()
+}

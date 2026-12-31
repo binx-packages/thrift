@@ -37,7 +37,38 @@ fn server() -> thrift.Server {
       }
       { w: [Tree(leaf: 1)] }
     },
-  ))).service(odd_things.empty_service(odd_things.EmptyServer()))
+  ))).service(odd_things.empty_service(odd_things.EmptyServer())).service(words())
+}
+
+// Methods that have words of BinX for names. A 0 fails.
+private fn words() -> thrift.Service {
+  odd_things.words_of_binx_service(odd_things.WordsOfBinxServer(
+    none_: fn(_c, n) => above_zero(n),
+    where_: fn(_c, n) => above_zero(n),
+    interface_: fn(c) => above_zero(c.header("wanted") == "failed" ? 0 : 3),
+  ))
+}
+
+private fn above_zero(n: Int) -> Int! {
+  if n == 0 {
+    return error("no")
+  }
+  n
+}
+
+fn test_words_of_binx() -> ! {
+  let s = server().start(26674)
+  let c = thrift.dial("127.0.0.1:26674").transport("header").connect()
+  let w = odd_things.words_of_binx_client(c.of("WordsOfBinx"))
+  assert_eq([w.none_(1)?, w.where_(2)?, w.interface_()?], [1, 2, 3])
+  let bad = odd_things.words_of_binx_client(c.with_header("wanted", "failed").of("WordsOfBinx"))
+  for f in [fn() => bad.none_(0), fn() => bad.where_(0), fn() => bad.interface_()] {
+    match f() {
+      ok(_) -> assert(false, "it fails")
+      err(e) -> assert_eq(thrift.problem_of(e), thrift.Internal)
+    }
+  }
+  s.stop()
 }
 
 fn test_odd_names() -> ! {
@@ -78,7 +109,7 @@ fn some_failed() -> odd_things.Failed_? {
 
 // ================================================================ every method
 
-let METHODS = ["Odd:client", "Odd:nothing", "Odd:fn", "Shop:getOrder", "Shop:saveOrder", "Shop:count", "Shop:visit", "Shop:many", "Shop:type", "Shop:ping", "Health:ping"]
+let METHODS = ["Odd:client", "Odd:nothing", "Odd:fn", "Shop:getOrder", "Shop:saveOrder", "Shop:count", "Shop:visit", "Shop:many", "Shop:type", "Shop:ping", "Health:ping", "WordsOfBinx:none", "WordsOfBinx:where", "WordsOfBinx:interface"]
 
 fn all() -> thrift.Server {
   server()
@@ -212,6 +243,9 @@ fn test_answers_with_nothing_in_them() -> ! {
     fn() -> ! { let _ = odd.fn("a")? },
     fn() -> ! { let _ = odd.client_("a", odd_things.ChoiceTwo, odd_things.LaterSoon, Error_(), 5, "w", "t")? },
     fn() -> ! { let _ = shared_thrift.health_client(c).ping("a")? },
+    fn() -> ! { let _ = odd_things.words_of_binx_client(c).none_(1)? },
+    fn() -> ! { let _ = odd_things.words_of_binx_client(c).where_(1)? },
+    fn() -> ! { let _ = odd_things.words_of_binx_client(c).interface_()? },
   ]
   for f in run {
     match f() {
@@ -233,5 +267,6 @@ fn test_answers_with_nothing_in_them() -> ! {
 // The defaults of what a call carries, when it leaves them out.
 fn test_defaults_of_arguments() {
   assert_eq(odd_things.OddClientArgs(later: odd_things.LaterSoon, error: Error_()).count, 5)
+  assert_eq(odd_things.WordsOfBinxNoneArgs().none_ + odd_things.WordsOfBinxWhereArgs().where, 0)
   assert_eq(shop_thrift.ShopSaveOrderArgs(shop_thrift.Order(id: "a")).again, true)
 }

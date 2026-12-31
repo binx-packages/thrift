@@ -6,7 +6,7 @@
 import idl.model.{EnumDef, FieldDef, StructDef}
 import making.constants.{Spot}
 import making.exceptions
-import making.names.{Taken, snake}
+import making.names.{Taken, field}
 import making.program.{Shape}
 import making.rules.{has_rules}
 import making.writing.{Code, kind_of}
@@ -35,7 +35,7 @@ extend Code {
     }
     var out: List[String] = []
     for f in s.fields {
-      let name = taken.new(snake(f.name))
+      let name = taken.new(field(f.name))
       out.push(name)
     }
     out
@@ -168,7 +168,7 @@ extend Code {
       for f in s.fields {
         self.doc(f.doc)
         let shape = self.program.shape(self.file, f.kind)
-        self.line("{self.own().cases["{s.name}.{f.name}"] ?? ""}({snake(f.name)}: {self.type_text(shape)})")
+        self.line("{self.own().cases["{s.name}.{f.name}"] ?? ""}({field(f.name)}: {self.type_text(shape)})")
       }
       self.line("// A field that this program doesn't know, by its number.")
       self.line("{self.own().cases["{s.name}."] ?? ""}(id: Int)")

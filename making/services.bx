@@ -4,7 +4,7 @@
 */
 
 import idl.model.{FieldDef, MethodDef, ServiceDef, StructDef}
-import making.names.{Taken, snake, variable}
+import making.names.{Taken, method, variable}
 import making.program.{MethodPlace}
 import making.structs
 import making.writing.{Code}
@@ -335,7 +335,7 @@ private fn method_names(methods: List[MethodPlace]) -> List[String] {
   let _ = taken.new("client")
   var out: List[String] = []
   for m in methods {
-    let name = taken.new(snake(m.method.name))
+    let name = taken.new(method(m.method.name))
     out.push(name)
   }
   out

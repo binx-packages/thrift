@@ -59,6 +59,40 @@ fn test_odd_old() -> ! {
   })
 }
 
+fn test_odd_words() -> ! {
+  let v = odd_things.Words(none_: 1, null_: 2, nil_: 3, where: 4, type: 5)
+  assert_eq(odd_things.decode_words(v.encode()?)?, v)
+  assert_eq(odd_things.decode_words_as(v.encode_as("compact")?, "compact")?, v)
+  assert_eq(v.json()?, '{"none":1,"null":2,"nil":3,"where":4,"type":5}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_words(b)
+  })
+  for u in [odd_things.OneWordNone(1), odd_things.OneWordMatch(2)] {
+    assert_eq(odd_things.decode_one_word(u.encode()?)?, u)
+    assert_eq(odd_things.decode_one_word_as(u.encode_as("json")?, "json")?, u)
+    assert(u.json()?.starts_with('{"'), "json")
+    attack(u.encode()?, fn(b) -> ! {
+      let _ = odd_things.decode_one_word(b)
+    })
+  }
+  assert_eq(odd_things.Words(), odd_things.Words(0, 0, 0, 0, 0))
+  match odd_things.OneWordUnlisted(9).encode() {
+    ok(_) -> assert(false, "it can't be written")
+    err(e) -> assert(e.message.contains("its field 9"), e.message)
+  }
+}
+
+// An answer with a field that this program doesn't know has no value for it.
+fn test_odd_words_from_a_newer_server() -> ! {
+  let newer = values.from_hex("080009 00000001 00")
+  var a = thrift.reader(newer, "binary")
+  assert_eq(a.read_odd_things_words_of_binx_none_result()?.success, none)
+  var b = thrift.reader(newer, "binary")
+  assert_eq(b.read_odd_things_words_of_binx_where_result()?.success, none)
+  var c = thrift.reader(newer, "binary")
+  assert_eq(c.read_odd_things_words_of_binx_interface_result()?.success, none)
+}
+
 fn test_odd_keys() -> ! {
   let v = odd_things.Keys([thrift.Entry(odd_things.Old("a"), 1)], [thrift.Entry([1, 2], 3)], [thrift.Entry({4: 5}, 6)])
   assert_eq(odd_things.decode_keys(v.encode()?)?, v)

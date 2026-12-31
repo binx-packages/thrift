@@ -5,7 +5,7 @@
 
 import idl.model.{ConstDef, EnumDef, Idl, MethodDef, ServiceDef, StructDef, TypeRef}
 import idl.reading.{read_file}
-import making.names.{Taken, camel, case_name, constant_name, snake, type_name}
+import making.names.{Taken, camel, case_name, constant_name, snake, type_name, variable}
 
 // A type once its name is found and its typedefs are followed.
 enum Shape {
@@ -273,7 +273,7 @@ private fn module_of(idl: Idl) -> String {
     let good = c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122
     out += good ? wanted.slice(i, i + 1) : "_"
   }
-  let name = snake(out)
+  let name = variable(out)
   if name.byte(0) < 58 { "t{name}" } else { name }
 }
 

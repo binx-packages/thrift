@@ -12,6 +12,13 @@ let WORDS = [
   "trait", "unsafe", "where", "yield", "class", "try", "throw", "async", "await", "goto", "this", "thrift", "c",
 ]
 
+// Words that can't name a field either, although it comes after a dot, and those that
+// can't name a method: BinX keeps them for later.
+let NOT_FIELDS = ["none", "null", "nil", "true", "false"]
+let NOT_METHODS = [
+  "as", "const", "defer", "impl", "interface", "is", "macro", "pub", "select", "trait", "unsafe", "where", "yield",
+]
+
 // Types and kinds of failure that every BinX program has.
 let TYPES = [
   "Int", "Float", "Decimal", "Bool", "String", "Bytes", "Byte", "List", "Map", "Channel", "Received", "Json", "Error",
@@ -48,6 +55,17 @@ fn snake(name: String) -> String {
 fn variable(name: String) -> String {
   let s = snake(name)
   if WORDS.contains(s) { "{s}_" } else { s }
+}
+
+// A field's name, and a method's.
+fn field(name: String) -> String {
+  let s = snake(name)
+  NOT_FIELDS.contains(s) ? "{s}_" : s
+}
+
+fn method(name: String) -> String {
+  let s = field(name)
+  NOT_METHODS.contains(s) ? "{s}_" : s
 }
 
 // order_line -> OrderLine, STATUS -> Status

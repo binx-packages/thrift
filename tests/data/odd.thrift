@@ -154,3 +154,23 @@ service Odd {
 typedef map<string, list<Tree>> Odd2
 
 service Empty {}
+
+// Words that mean something in BinX, as fields, cases and methods.
+struct Words {
+  1: i32 none
+  2: i32 null
+  3: i32 nil
+  4: i32 where
+  5: i32 type
+}
+
+union OneWord {
+  1: i32 none
+  2: i32 match
+}
+
+service WordsOfBinx {
+  i32 none(1: i32 none)
+  i32 where(1: i32 where)
+  i32 interface()
+}

@@ -66,6 +66,7 @@ fn test_a_module_has_a_name_that_binx_takes() -> ! {
   for path, module in names {
     assert_eq(made({path: "struct A \{\}"}, thrift.Wanted([path]))?.keys(), [module])
   }
+  assert_eq(made({"a.thrift": "namespace binx type"}, thrift.Wanted(["a.thrift"]))?.keys(), ["type_.bx"])
 }
 
 fn test_constants() {

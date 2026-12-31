@@ -111,7 +111,7 @@ Whole programs to copy are in [`examples/`](examples).
 | `namespace binx shop.api` | The module's name: `shop_api.bx` |
 | `/** ... */` | A comment above what it's about |
 
-A name that BinX uses for something else gets a `_` at its end (`match_`, `NotFound_`). The wire has the names of the .thrift file.
+A name that BinX uses for something else gets a `_` at its end (`none_`, `NotFound_`). The wire has the names of the .thrift file.
 
 A method with more than seven arguments takes them in one value, `ShopManyArgs(...)`.
 
