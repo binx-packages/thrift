@@ -58,12 +58,13 @@ fn all(base: thrift.Client, city: Bool) -> ! {
   assert_eq(failed, 4)
 
   client.save_order(values.order(), true)
+  let before = client.count()
   client.visit("/")
   client.visit("/menu")
   var visits = 0
   // A oneway call may still be on its way in another connection.
   for _ in 0..100 {
-    visits = client.count()
+    visits = client.count()? - before
     if visits == 2 {
       break
     }

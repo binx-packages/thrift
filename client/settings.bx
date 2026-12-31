@@ -40,7 +40,9 @@ type Dial {
     d
   }
 
-  // Compresses messages with zlib. For the header transport.
+  // Compresses with zlib: each message in the header transport, the whole
+  // connection in the others (TZlibTransport, which the server has to have
+  // too; one of this package sees it by itself).
   fn zlib(self) -> Dial {
     var d = self
     d.how.zlib = true

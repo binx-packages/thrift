@@ -6,7 +6,8 @@
 import net
 import time
 import tls
-import wire.limits.{broken}
+import transports.zipped.{Unzip, zipped}
+import wire.limits.{beyond, broken}
 
 enum Wire {
   Plain(plain: net.Conn)
@@ -18,34 +19,99 @@ type Link {
   // What came, and how much of it was taken already.
   buffer: List[Byte] = []
   start: Int = 0
+  // The whole connection is compressed (zipped.bx).
+  zlib: Bool = false
+  // The same, with each flushed piece in a frame.
+  zlib_frames: Bool = false
+  private unzip: Unzip = Unzip()
+  private greeted: Bool = false
   // What a handler found when it looked whether the client is still there.
   early: Channel[Bytes]? = none
 
   /*
     Waits at most `ms` for more bytes, and adds them to the buffer. false:
-    the other side closed the connection. Unavailable: nothing came.
+    the other side closed the connection. Unavailable: nothing came. `most`:
+    what may be unpacked at once, when the connection is compressed.
   */
-  var fn more(self, ms: Int) -> Bool! {
-    match self.early {
-      some(e) -> {
-        match e.receive_within(0).value() {
-          some(b) -> {
-            self.buffer.append(b)
-            return b.len() > 0
-          }
-          none -> {}
-        }
+  var fn more(self, ms: Int, most: Int) -> Bool! {
+    if self.zlib {
+      let there = self.unpack(most)
+      if there {
+        return true
       }
-      none -> {}
     }
-    match self.arrived(ms) {
+    match self.raw(ms) {
       ok(some(b)) -> {
-        self.buffer.append(b)
+        if self.zlib {
+          self.unzip.packed.append(b)
+          let _ = self.unpack(most)
+        } else {
+          self.buffer.append(b)
+        }
         true
       }
       ok(none) -> false
       err(e) -> return e
     }
+  }
+
+  // The next bytes as they come over the wire; none at the connection's end.
+  private fn raw(self, ms: Int) -> Bytes?! {
+    match self.early {
+      some(e) -> {
+        match e.receive_within(0).value() {
+          some(b) -> return b.len() > 0 ? b : none
+          none -> {}
+        }
+      }
+      none -> {}
+    }
+    self.arrived(ms)
+  }
+
+  // What a frame of a compressed stream has in it: one piece or more.
+  var fn unpacked(self, frame: Bytes, most: Int) -> Bytes! {
+    self.unzip.packed.append(frame)
+    var out: List[Byte] = []
+    while self.unzip.packed.len() > 0 {
+      let piece = self.unzip.next(most)
+      match piece {
+        some(b) -> out.append(b)
+        none -> return broken("a compressed frame that isn't whole")
+      }
+      if out.len() > most {
+        return beyond("compressed data that is larger than a message may be", "max_message", most)
+      }
+    }
+    self.unzip.rest()
+    out.to_bytes()
+  }
+
+  // A message as the next piece of this connection's zlib stream.
+  var fn packed(self, message: Bytes) -> Bytes {
+    let first = not self.greeted
+    self.greeted = true
+    zipped(message, first)
+  }
+
+  // Adds the next compressed piece to the buffer, when all of it is there.
+  private var fn unpack(self, most: Int) -> Bool! {
+    let piece = self.unzip.next(most)
+    match piece {
+      some(b) -> {
+        self.buffer.append(b)
+        b.len() > 0
+      }
+      none -> false
+    }
+  }
+
+  // From here on everything is compressed, what came already too.
+  var fn unzipped(self) {
+    self.zlib = true
+    self.unzip.packed = self.buffer.slice(self.start, self.buffer.len())
+    self.buffer = []
+    self.start = 0
   }
 
   fn arrived(self, ms: Int) -> Bytes?! {
@@ -57,7 +123,11 @@ type Link {
   }
 
   // Sends all of it by `deadline` (time.now_ms()).
-  fn send(self, data: Bytes, deadline: Int) -> ! {
+  var fn send(self, message: Bytes, deadline: Int) -> ! {
+    var data = message
+    if self.zlib {
+      data = self.packed(message)
+    }
     let left = deadline - time.now_ms()
     let wait = left < 1 ? 1 : left
     let sent = match self.wire {
@@ -116,7 +186,12 @@ type Link {
     }
   }
 
-  // The bytes that came and weren't taken.
+  // Whether something came that nobody took.
+  fn has_more(self) -> Bool {
+    self.waiting() > 0 or self.unzip.packed.len() > 0
+  }
+
+  // The bytes that can be taken.
   fn waiting(self) -> Int {
     self.buffer.len() - self.start
   }
@@ -133,10 +208,10 @@ type Link {
     Waits until `n` bytes are there. The memory grows with what came, not
     with what a size promised.
   */
-  var fn fill(self, n: Int, deadline: Int) -> ! {
+  var fn fill(self, n: Int, deadline: Int, most: Int) -> ! {
     while self.waiting() < n {
       self.tidy()
-      let there = self.more(deadline - time.now_ms())
+      let there = self.more(deadline - time.now_ms(), most)
       if not there {
         return broken("the connection was closed in the middle of a message")
       }
@@ -148,6 +223,7 @@ type Link {
     let end = self.start + n
     let got = self.buffer.slice(self.start, end).to_bytes()
     self.start = end
+    self.unzip.rest()
     got
   }
 }

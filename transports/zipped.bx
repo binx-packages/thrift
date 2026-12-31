@@ -1,0 +1,117 @@
+/*
+  A connection that is one long zlib stream (TZlibTransport of the other
+  libraries): the sender flushes after each message, and never ends it.
+
+  A flush ends with the bytes 00 00 ff ff. What came up to there is unpacked
+  as a piece of its own, after the 32 KB before it, which it may copy from.
+  Those four bytes can also stand inside a piece: then unpacking fails, and
+  the next 00 00 ff ff is tried.
+*/
+
+import gzip
+import wire.limits.{beyond, broken}
+
+// As far back as deflate copies from.
+let WINDOW = 32_768
+
+// Whether two bytes begin a zlib stream (RFC 1950) that needs no words
+// known beforehand.
+fn begins_zlib(a: Int, b: Int) -> Bool {
+  a & 15 == 8 and (a << 8 | b) % 31 == 0 and b & 32 == 0
+}
+
+type Unzip {
+  // What came and isn't unpacked, and how much of it has no end of a piece.
+  packed: List[Byte] = []
+  private looked: Int = 0
+  private begun: Bool = false
+  // The last 32 KB of what was unpacked.
+  private window: Bytes = "".to_bytes()
+  // The bytes handed to the unpacker since the last whole message. Tiny
+  // pieces, and pieces that aren't any, cost it 32 KB each.
+  private work: Int = 0
+
+  // The next piece; none when it isn't there yet. `max`: a message's limit.
+  var fn next(self, max: Int) -> Bytes?! {
+    if not self.begun {
+      if self.packed.len() < 2 {
+        return none
+      }
+      if not begins_zlib(self.packed[0], self.packed[1]) {
+        return broken("compressed data that isn't zlib")
+      }
+      self.packed = self.packed.slice(2, self.packed.len())
+      self.begun = true
+    }
+    while true {
+      let end = self.flushed()
+      if end < 0 {
+        if self.packed.len() > max + 65_536 {
+          return beyond("compressed data that is larger than a message may be", "max_message", max)
+        }
+        return none
+      }
+      self.work += self.window.len() + end
+      if self.work > 8 * max + 1_048_576 {
+        return broken("compressed data in too many small pieces")
+      }
+      match self.unpack(end, max) {
+        ok(some(got)) -> return got
+        ok(none) -> self.looked = end
+        err(e) -> return e
+      }
+    }
+  }
+
+  // A whole message was read: the next one may cost as much again.
+  var fn rest(self) {
+    self.work = 0
+  }
+
+  // Where the first piece ends that wasn't tried yet; -1: not there.
+  private var fn flushed(self) -> Int {
+    for i in self.looked..self.packed.len() - 3 {
+      if self.packed[i] == 0 and self.packed[i + 1] == 0 and self.packed[i + 2] == 255 and self.packed[i + 3] == 255 {
+        return i + 4
+      }
+    }
+    if self.packed.len() - 3 > self.looked {
+      self.looked = self.packed.len() - 3
+    }
+    -1
+  }
+
+  // The first `end` bytes, unpacked; none when they aren't a whole piece.
+  private var fn unpack(self, end: Int, max: Int) -> Bytes?! {
+    // The window as a stored block, the piece, and an empty last block.
+    var all: List[Byte] = []
+    let before = self.window.len()
+    if before > 0 {
+      all.append([0, before & 255, before >> 8, ~before & 255, ~before >> 8 & 255])
+      all.append(self.window)
+    }
+    all.append(self.packed.slice(0, end))
+    all.append([1, 0, 0, 255, 255])
+    let out = gzip.inflate(all.to_bytes(), before + max) catch e {
+      if e.fields.len() == 0 {
+        return none
+      }
+      return beyond("compressed data that is larger than a message may be", "max_message", max)
+    }
+    self.window = out.slice(out.len() > WINDOW ? out.len() - WINDOW : 0, out.len())
+    self.packed = self.packed.slice(end, self.packed.len())
+    self.looked = 0
+    out.slice(before, out.len())
+  }
+}
+
+/*
+  A message for such a connection, flushed; `first` puts the stream's
+  beginning before it. Each message is packed on its own: a secret in one
+  can't be guessed from the size of the next one.
+*/
+fn zipped(message: Bytes, first: Bool) -> Bytes {
+  var out: List[Byte] = first ? [120, 156] : []
+  out.append(gzip.deflate_part(message, 0, message.len(), 6, false))
+  out.to_bytes()
+}

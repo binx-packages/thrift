@@ -666,3 +666,25 @@ fn test_shop_type_result() -> ! {
     r.finish()
   })
 }
+
+// ================================================================ defaults
+
+// What a value has when nobody gives it, and what a message without any
+// field gives: the same.
+fn test_values_that_nobody_gave() -> ! {
+  let nothing = values.from_hex("00")
+  assert_eq(odd_things.decode_photo(nothing)?.data, "none".to_bytes())
+  assert_eq(odd_things.Photo(size: odd_things.Size(1), later: odd_things.LaterSoon).data, "none".to_bytes())
+  assert_eq(odd_things.OddFnArgs().c, "")
+  assert_eq(rules_thrift.Checked().needed, none)
+  assert_eq(rules_thrift.Level2(), rules_thrift.decode_level2(nothing)?)
+  assert_eq(rules_thrift.Account(), rules_thrift.decode_account(nothing)?)
+  assert_eq(shared_thrift.Money(), shared_thrift.decode_money(nothing)?)
+  assert_eq(shared_thrift.Closed_(), shared_thrift.decode_closed(nothing)?)
+  assert_eq(shared_thrift.HealthPingArgs().word, "")
+  assert_eq(shop_thrift.NotFound_(), shop_thrift.decode_not_found(nothing)?)
+  assert_eq(shop_thrift.SoldOut(), shop_thrift.decode_sold_out(nothing)?)
+  assert_eq(shop_thrift.ShopGetOrderArgs().id, "")
+  assert_eq(shop_thrift.ShopVisitArgs().page, "")
+  assert_eq(shop_thrift.ShopTypeArgs(), shop_thrift.ShopTypeArgs("", ""))
+}

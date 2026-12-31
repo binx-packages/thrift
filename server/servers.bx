@@ -11,7 +11,7 @@ import time
 import tls
 import calls.services.{Around, Call, Header, Service, call_over}
 import server.answering.{Desk}
-import transports.framing.{Packet, wrap}
+import transports.framing.{Packet}
 import transports.header.{HeaderFrame}
 import transports.links.{Link}
 import wire.limits.{Limits, check_limits}
@@ -387,7 +387,7 @@ private fn attend(s: Server, desk: Desk, first: Link, room: Room) {
   while room.closing.get() == 0 {
     if link.waiting() == 0 {
       link.allow(wait / 1000 + 5)
-      let there = link.more(wait) catch _ { false }
+      let there = link.more(wait, desk.limits.max_message) catch _ { false }
       if not there {
         break
       }
@@ -439,7 +439,7 @@ private fn one_call(s: Server, desk: Desk, from: Link, about: Call) -> Turn! {
       if packet.transport == framing.Headers {
         back.header = HeaderFrame(sequence: packet.header.sequence, zlib: packet.header.zlib, headers: collected(answers))
       }
-      link.send(wrap(back)?, time.now_ms() + s.patience_ms)
+      link.post(back, time.now_ms() + s.patience_ms)
     }
     ok(none) -> {}
     err(e) -> return e

@@ -46,14 +46,17 @@ type How {
   fn place(self, address: String) -> Place! {
     let place = read_address(address)
     if place.url != "" {
+      if self.zlib {
+        return Invalid("thrift: zlib is for connections: it can't be used over HTTP")
+      }
       return place
     }
     if self.transport == framing.Http {
       return Invalid("thrift: the http transport needs an address that begins with http:// or https://")
     }
     let headers = self.transport == framing.Headers
-    if not headers and (self.headers.len() > 0 or self.zlib) {
-      return Invalid("thrift: headers and zlib need .transport(\"header\"), or headers an http:// address")
+    if not headers and self.headers.len() > 0 {
+      return Invalid("thrift: headers need .transport(\"header\") or an http:// address")
     }
     if headers and self.protocol != kinds.Binary and self.protocol != kinds.Compact {
       return Invalid("thrift: the header transport carries \"binary\" and \"compact\" only")

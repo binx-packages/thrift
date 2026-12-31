@@ -9,6 +9,7 @@
 
 import transports.header.{HeaderFrame, read_header, write_header}
 import transports.links.{Link}
+import transports.zipped.{begins_zlib}
 import wire.kinds.{Protocol}
 import wire.limits.{Limits, beyond, broken}
 import wire.walk.{walk}
@@ -31,7 +32,7 @@ type Packet {
 extend Link {
   // A whole frame, without its length.
   var fn frame(self, deadline: Int, limits: Limits) -> Bytes! {
-    self.fill(4, deadline)
+    self.fill(4, deadline, limits.max_message)
     let n = length_at(self.buffer, self.start)
     if n < 0 {
       return broken("a frame of {n} bytes: the other side doesn't send frames, or not Thrift")
@@ -39,14 +40,22 @@ extend Link {
     if n > limits.max_message {
       return beyond("a frame of {n} bytes", "max_message", limits.max_message)
     }
-    self.fill(n + 4, deadline)
+    self.fill(n + 4, deadline, limits.max_message)
     let whole = self.take(n + 4)
-    whole.slice(4, n + 4)
+    let data = whole.slice(4, n + 4)
+    // "x": where zlib begins, and no message does.
+    if not self.zlib_frames and n > 1 and data.byte(0) == 120 and begins_zlib(120, data.byte(1)) {
+      self.zlib_frames = true
+    }
+    if self.zlib_frames {
+      return self.unpacked(data, limits.max_message)?
+    }
+    data
   }
 
   // A whole message without a frame around it.
   var fn unframed(self, protocol: Protocol, deadline: Int, limits: Limits) -> Bytes! {
-    self.fill(1, deadline)
+    self.fill(1, deadline, limits.max_message)
     var w = walk(protocol, limits, self.start)
     while true {
       let whole = w.look(self.buffer)
@@ -58,9 +67,18 @@ extend Link {
         self.tidy()
         w = walk(protocol, limits, 0)
       }
-      self.fill(self.waiting() + 1, deadline)
+      self.fill(self.waiting() + 1, deadline, limits.max_message)
     }
     self.take(w.at - self.start)
+  }
+
+  // Sends one message the way its packet says.
+  var fn post(self, p: Packet, deadline: Int) -> ! {
+    var packet = p
+    if self.zlib_frames {
+      packet.data = self.packed(p.data)
+    }
+    self.send(wrap(packet)?, deadline)
   }
 
   // The answer to a call: in the client's own transport and protocol.
@@ -82,7 +100,12 @@ extend Link {
     taken for a message.
   */
   var fn call(self, deadline: Int, limits: Limits, old: Bool) -> Packet! {
-    self.fill(4, deadline)
+    self.fill(4, deadline, limits.max_message)
+    // No frame is that long, either.
+    if not self.zlib and self.buffer[self.start] == 120 and begins_zlib(self.buffer[self.start], self.buffer[self.start + 1]) {
+      self.unzipped()
+      self.fill(4, deadline, limits.max_message)
+    }
     let first = self.buffer[self.start]
     if first >= 128 or first == 91 {
       let protocol = protocol_of(self.buffer, self.start, false)
@@ -128,7 +151,7 @@ fn protocol_of(data: List[Byte], at: Int, old: Bool) -> Protocol! {
 }
 
 // A message with what the transport puts before it.
-fn wrap(p: Packet) -> Bytes! {
+private fn wrap(p: Packet) -> Bytes! {
   match p.transport {
     Framed -> with_length(p.data)
     Headers -> with_length(write_header(p.data, p.protocol, p.header)?)

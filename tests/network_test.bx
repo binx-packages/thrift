@@ -55,6 +55,16 @@ fn test_compressed() -> ! {
   let s = shop().start(26601)
   let c = thrift.dial("127.0.0.1:26601").transport("header").zlib().connect()
   calls.all(c, true)
+
+  // The whole connection.
+  for t in [thrift.Buffered, thrift.Framed] {
+    for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+      let whole = thrift.dial("127.0.0.1:26601").transport(t).protocol(p).zlib().connect()
+      calls.all(whole, false)
+      calls.all(whole, false)
+      whole.close()
+    }
+  }
   s.stop()
 }
 

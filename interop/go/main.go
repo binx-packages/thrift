@@ -29,6 +29,10 @@ func transports(name string) (thrift.TTransportFactory, *thrift.TConfiguration) 
 	switch name {
 	case "framed":
 		return thrift.NewTFramedTransportFactoryConf(thrift.NewTTransportFactory(), conf), conf
+	case "buffered zlib":
+		return thrift.NewTZlibTransportFactoryWithFactory(-1, thrift.NewTTransportFactory()), conf
+	case "framed zlib":
+		return thrift.NewTZlibTransportFactoryWithFactory(-1, thrift.NewTFramedTransportFactoryConf(thrift.NewTTransportFactory(), conf)), conf
 	case "header zlib":
 		conf.THeaderTransforms = []thrift.THeaderTransformID{thrift.TransformZlib}
 	}

@@ -1,0 +1,186 @@
+/*
+  Connections that are one zlib stream: what Python's zlib writes, pieces
+  cut anywhere, and what a stranger can put in them.
+*/
+
+import handlers
+import net
+import shared
+import shop_thrift
+import thrift
+import time
+import transports.zipped.{Unzip, zipped}
+import values.{from_hex}
+
+// Three messages, each flushed: made with
+//   c = zlib.compressobj(); c.compress(m) + c.flush(zlib.Z_SYNC_FLUSH)
+// The second and the third copy from the ones before.
+let PYTHON = "789c2a29cf57c8492c29492d5648cc4b514854484a4c4fcd01000000ffff2a41174d2ecacf2c2e4ecc2b01000000ffff02c980951403000000ffff"
+let MESSAGES = ["two lattes and a bagel", "two lattes and a croissant", "two bagels"]
+
+fn all(u: Unzip, max: Int) -> Unzip! {
+  var out = u
+  while true {
+    let got = out.next(max)
+    match got {
+      some(_) -> {}
+      none -> return out
+    }
+  }
+}
+
+fn test_what_another_library_wrote() -> ! {
+  let stream = from_hex(PYTHON)
+  // One byte at a time.
+  var u = Unzip()
+  var got: List[String] = []
+  for i in 0..stream.len() {
+    u.packed.push(stream.byte(i))
+    let piece = u.next(1_000)
+    match piece {
+      some(b) -> got.push(b.to_string_lossy())
+      none -> {}
+    }
+  }
+  assert_eq(got, MESSAGES)
+}
+
+fn test_long_messages_one_after_the_other() -> ! {
+  // More than the 32 KB that a copy can come from, and bytes that can't be
+  // compressed, with the end of a piece inside them again and again.
+  var u = Unzip()
+  var hard: List[Byte] = []
+  var n = 7
+  for i in 0..60_000 {
+    n = (n * 1103515245 + 12345) & 2147483647
+    hard.push(n >> 16 & 255)
+    if i % 5_000 == 0 {
+      hard.append([0, 0, 255, 255])
+    }
+  }
+  for i in 0..5 {
+    let message = i % 2 == 0 ? hard.to_bytes() : "Montreal ".repeat(9_000).to_bytes()
+    u.packed.append(zipped(message, i == 0))
+    let piece = u.next(200_000)
+    match piece {
+      some(b) -> assert(b == message, "message {i}")
+      none -> assert(false, "message {i} didn't come")
+    }
+    u.rest()
+  }
+}
+
+fn test_the_end_of_a_stream() -> ! {
+  // Its last block and checksum say nothing more.
+  var u = Unzip()
+  u.packed.append(zipped("a".to_bytes(), true))
+  u = all(u, 100)
+  u.packed.append(from_hex("010000ffff 00620062"))
+  let more = u.next(100)
+  match more {
+    some(b) -> assert_eq(b.len(), 0)
+    none -> {}
+  }
+}
+
+// ================================================================ attacks
+
+fn refused(u: Unzip, max: Int, wanted: String) {
+  match all(u, max) {
+    ok(_) -> assert(false, wanted)
+    err(e) -> assert(e.message.contains(wanted), e.message)
+  }
+}
+
+fn test_a_bomb() {
+  // 100 MB of nothing in 100 KB.
+  var u = Unzip()
+  u.packed.append(zipped("\0".repeat(100_000_000).to_bytes(), true))
+  refused(u, 1_000_000, "larger than a message may be: the limit is 1000000")
+}
+
+fn test_a_piece_without_an_end() {
+  var u = Unzip()
+  u.packed.append([120, 156])
+  u.packed.append("a".repeat(70_000).to_bytes())
+  refused(u, 1_000, "larger than a message may be")
+}
+
+fn test_many_ends_that_are_none() {
+  // Each would cost another unpacking of everything before it.
+  var u = Unzip()
+  u.packed.append([120, 156, 7])
+  for _ in 0..20_000 {
+    u.packed.append([0, 0, 255, 255, 7])
+  }
+  let started = time.now_ms()
+  refused(u, 200_000, "too many small pieces")
+  assert(time.now_ms() - started < 3_000, "{time.now_ms() - started} ms")
+}
+
+fn test_not_zlib() {
+  for hex in ["7800", "789d", "78bb", "1f8b"] {
+    var u = Unzip()
+    u.packed.append(from_hex(hex))
+    refused(u, 1_000, "isn't zlib")
+  }
+}
+
+fn test_a_server_that_gets_a_bomb() -> ! {
+  let s = thrift.server().service(shop_thrift.shop_service(handlers.handlers(shared.number(0)))).limits(thrift.Limits(max_message: 100_000)).start(26680)
+  let c = net.connect_within("127.0.0.1", 26680, 1_000)
+  c.write_bytes(zipped("a".repeat(5_000_000).to_bytes(), true))
+  match c.read_bytes_within(2_000) {
+    ok(none) -> {}
+    _ -> assert(false, "it should have closed")
+  }
+
+  // The next one is served, and may end its stream when it goes.
+  let good = net.connect_within("127.0.0.1", 26680, 1_000)
+  let ping = from_hex("80010001 00000004 70696e67 00000007 0b0001 00000001 61 00")
+  good.write_bytes(zipped(ping, true))
+  match good.read_bytes_within(1_000) {
+    ok(some(b)) -> assert_eq(b.slice(0, 2).hex(), "789c")
+    _ -> assert(false, "no answer")
+  }
+  good.write_bytes(from_hex("010000ffff 00620062"))
+  good.close()
+  s.stop()
+}
+
+// Frames with a compressed stream in them, as the official libraries put
+// one around the other.
+fn framed(data: Bytes) -> Bytes {
+  var out: List[Byte] = []
+  out.push_int32_be(data.len())
+  out.append(data)
+  out.to_bytes()
+}
+
+fn test_compressed_frames() -> ! {
+  let s = thrift.server().service(shop_thrift.shop_service(handlers.handlers(shared.number(0)))).limits(thrift.Limits(max_message: 100_000)).start(26681)
+  let ping = from_hex("80010001 00000004 70696e67 00000007 0b0001 00000001 61 00")
+  // One message in two pieces is read; half a piece isn't, nor pieces that
+  // are too much together.
+  let half = zipped(ping, true)
+  let large = "a".repeat(60_000).to_bytes()
+  let cases = [
+    [framed(zipped(ping.slice(0, 9), true) + zipped(ping.slice(9, ping.len()), false)), "answered".to_bytes()],
+    [framed(half.slice(0, half.len() - 1)), "closed".to_bytes()],
+    [framed(zipped(large, true) + zipped(large, false)), "closed".to_bytes()],
+  ]
+  for one in cases {
+    let c = net.connect_within("127.0.0.1", 26681, 1_000)
+    c.write_bytes(one[0])
+    match c.read_bytes_within(1_000) {
+      ok(some(b)) -> {
+        assert_eq(one[1], "answered".to_bytes())
+        assert_eq(b.slice(4, 6).hex(), "789c")
+      }
+      ok(none) -> assert_eq(one[1], "closed".to_bytes())
+      err(e) -> assert(false, e.message)
+    }
+    c.close()
+  }
+  s.stop()
+}

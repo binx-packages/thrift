@@ -21,8 +21,8 @@ fn main() -> ! {
     return
   }
 
-  let zlib = args[3] == "header zlib"
-  let transport = thrift.Transport.from(zlib ? "header" : args[3])
+  let zlib = args[3].ends_with(" zlib")
+  let transport = thrift.Transport.from(args[3].replace(" zlib", ""))
   var d = thrift.dial("127.0.0.1:{port}").protocol(thrift.Protocol.from(args[2])?).transport(transport)
   if zlib {
     d = d.zlib()

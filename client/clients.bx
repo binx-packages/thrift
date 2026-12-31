@@ -12,7 +12,7 @@ import tls
 import calls.failures.{problem}
 import client.how.{How, Place}
 import client.pools.{Pool}
-import transports.framing.{Packet, wrap}
+import transports.framing.{Packet}
 import transports.header.{HeaderFrame}
 import transports.links.{Link}
 import wire.reader.{Reader, open_message, reader}
@@ -175,7 +175,7 @@ type Client {
       return e
     }
     // More than the answer came: nobody asked for it.
-    if went.link.waiting() > 0 {
+    if went.link.has_more() {
       went.link.close()
       pool.give(lease, none)
     } else {
@@ -208,11 +208,13 @@ type Client {
     if how.transport == framing.Headers {
       p.header = HeaderFrame(zlib: how.zlib, headers: how.headers)
     }
-    link.send(wrap(p)?, deadline)
+    link.zlib = how.zlib and how.transport == framing.Buffered
+    link.zlib_frames = how.zlib and how.transport == framing.Framed
+    link.post(p, deadline)
     if oneway {
       return Went(link, "".to_bytes())
     }
-    let there = link.more(deadline - time.now_ms())
+    let there = link.more(deadline - time.now_ms(), how.limits.max_message)
     if not there {
       return Unavailable("thrift: {self.inside.place.text()} closed the connection without an answer")
     }

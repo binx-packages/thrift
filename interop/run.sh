@@ -46,6 +46,8 @@ for protocol in binary compact json; do
   one $protocol buffered
   one $protocol framed
   one $protocol framed many
+  one $protocol "buffered zlib"
+  one $protocol "framed zlib"
 done
 for protocol in binary compact; do
   one $protocol header
