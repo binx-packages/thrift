@@ -72,9 +72,6 @@ type Link {
   // Whether the other side is still there and said nothing by itself: a
   // connection that waited in a pool has to be both.
   fn quiet(self) -> Bool {
-    if self.waiting() > 0 {
-      return false
-    }
     match self.arrived(0) {
       ok(_) -> false
       err(_) -> true

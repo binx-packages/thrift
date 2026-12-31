@@ -153,7 +153,11 @@ fn test_the_end_is_found_wherever_the_pieces_are_cut() -> ! {
       var w = thrift.writer(p)
       w.envelope("saveOrder", 1, 300)
       if value == "order" {
-        w.write_shop_thrift_order(values.order()?)
+        // JSON's own signs inside a text aren't the end of anything.
+        var o = values.order()
+        o.city = "a \"b\\\" ]\}"
+        o.stock = {"latte": 1, "bagel": 2}
+        w.write_shop_thrift_order(o)
       } else {
         w.write_shop_thrift_everything(values.everything(p != thrift.Json))
       }

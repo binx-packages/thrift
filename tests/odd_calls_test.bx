@@ -35,7 +35,7 @@ fn server() -> thrift.Server {
       if w == "fail" {
         return error("no")
       }
-      {w: [Tree(leaf: 1)]}
+      { w: [Tree(leaf: 1)] }
     },
   ))).service(odd_things.empty_service(odd_things.EmptyServer()))
 }
@@ -84,11 +84,11 @@ fn all() -> thrift.Server {
   server()
     .service(shop_thrift.shop_service(handlers.handlers(shared.number(0))))
     .service(shared_thrift.health_service(shared_thrift.HealthServer(ping: fn(_c, w) -> String! {
-      if w == "" {
-        return error("no word")
-      }
-      w
-    })))
+    if w == "" {
+      return error("no word")
+    }
+    w
+  })))
 }
 
 fn test_arguments_that_can_not_be_read() -> ! {
@@ -97,7 +97,7 @@ fn test_arguments_that_can_not_be_read() -> ! {
   for name in METHODS {
     let oneway = name == "Shop:visit"
     // A field without its value, and something after the end.
-    for args in ["080001 0000", "0b0001 00000001 6100 05"] {
+    for args in ["080001 0000", "0b0001 00000001 6100 05", "00 05"] {
       var w = thrift.writer("binary")
       w.envelope(name, oneway ? 4 : 1, 7)
       let was = w.open()
@@ -127,6 +127,52 @@ fn test_arguments_that_can_not_be_read() -> ! {
   let run = all().handler()
   let r = run(http.incoming("POST", "/").with_body('[1,"Health:ping",1,7,{}]', "application/x-thrift"))
   assert(r.body.contains("internal error"), r.body)
+}
+
+// Good arguments, and one byte after them.
+fn test_something_after_the_arguments() -> ! {
+  var a = thrift.writer("binary")
+  a.write_shop_thrift_shop_save_order_args(shop_thrift.ShopSaveOrderArgs(shop_thrift.Order(id: values.ORDER_ID)))
+  match shop_thrift.answer_shop_save_order(thrift.Call("", ""), after(a)?, thrift.writer("binary"), fn(_c, _o, _again) -> ! {}) {
+    ok(_) -> assert(false, "a byte too many")
+    err(e) -> assert_eq(thrift.problem_of(e), thrift.BadCall)
+  }
+
+  var b = thrift.writer("binary")
+  b.write_odd_things_odd_client_args(odd_things.OddClientArgs(later: odd_things.LaterSoon, error: Error_()))
+  match odd_things.answer_odd_client(thrift.Call("", ""), after(b)?, thrift.writer("binary"), fn(_c, _a, _b, _l, _e, _n, _w, _t) -> String! { "" }) {
+    ok(_) -> assert(false, "a byte too many")
+    err(e) -> assert_eq(thrift.problem_of(e), thrift.BadCall)
+  }
+}
+
+private fn after(w: thrift.Writer) -> thrift.Reader! {
+  var done = w
+  thrift.reader(done.done()? + "x".to_bytes(), "binary")
+}
+
+// Every handler of the shop fails.
+fn test_a_shop_where_nothing_works() -> ! {
+  var h = handlers.handlers(shared.number(0))
+  h.save_order = fn(_c, _o, _again) -> ! { return Conflict("not now") }
+  h.count = fn(_c) -> Int! { Conflict("not now") }
+  h.many = fn(_c, _a) -> List[shop_thrift.Status]! { Conflict("not now") }
+  h.type = fn(_c, _a, _b) -> String! { Conflict("not now") }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).start(26673)
+  let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26673")?)
+  let run = [
+    fn() -> ! { c.save_order(shop_thrift.Order(id: values.ORDER_ID), true) },
+    fn() -> ! { let _ = c.count()? },
+    fn() -> ! { let _ = c.many(shop_thrift.ShopManyArgs())? },
+    fn() -> ! { let _ = c.type("a", "b")? },
+  ]
+  for f in run {
+    match f() {
+      ok -> assert(false, "it fails")
+      err(e) -> assert(e.message.ends_with(": not now"), e.message)
+    }
+  }
+  s.stop()
 }
 
 // Answers every call with an empty struct, in the binary protocol.

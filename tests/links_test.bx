@@ -1,0 +1,41 @@
+/*
+  A connection whose other side goes away.
+*/
+
+import net
+import time
+import transports.links
+import values
+
+fn pair(port: Int, run: fn(net.Conn)) -> links.Link! {
+  let l = net.listen_at(port)
+  spawn once(l, run)
+  links.Link(links.Plain(net.connect_within("127.0.0.1", port, 1_000)?))
+}
+
+fn once(l: net.Listener, run: fn(net.Conn)) -> ! {
+  l.serve(run, net.Limits())
+}
+
+fn test_closed_in_the_middle_of_a_message() -> ! {
+  var link = pair(26674, fn(c) { c.write_bytes("ab".to_bytes()) })
+  match link.fill(4, time.now_ms() + 1_000) {
+    ok -> assert(false, "2 bytes came")
+    err(e) -> assert_eq(e.message, "thrift: the connection was closed in the middle of a message")
+  }
+  assert_eq(link.waiting(), 2)
+  link.close()
+}
+
+fn test_nobody_takes_what_is_sent() -> ! {
+  let link = pair(26675, fn(c) { c.close() })
+  time.sleep(50)
+  // The first bytes can still leave: only then the other side says no.
+  link.send("a".to_bytes(), time.now_ms() + 100) catch _ {}
+  time.sleep(50)
+  match link.send("a".to_bytes(), time.now_ms()) {
+    ok -> assert(false, "it was closed")
+    err(e) -> assert_eq(values.kind(e), "Unavailable")
+  }
+  link.close()
+}

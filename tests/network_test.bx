@@ -98,9 +98,9 @@ fn test_tls_with_certificates_on_both_sides() -> ! {
     .with_tls("{TLS}/server.pem", "{TLS}/server.key")
     .require_clients("{TLS}/client-ca.pem")
     .around(fn(c, next) {
-      who.send(c.subject)
-      next(c)
-    })
+    who.send(c.subject)
+    next(c)
+  })
     .start(26603)
   let d = thrift.dial("tls://localhost:26603").with_ca("{TLS}/ca.pem")
   let c = d.with_cert("{TLS}/client.pem", "{TLS}/client.key").connect()

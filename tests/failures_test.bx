@@ -44,14 +44,14 @@ fn test_problems() {
   assert_eq(values.kind(failures.problem(failures.BadCall, "x")), "Invalid")
 }
 
-fn test_a_text_ending_in_the_middle_of_a_letter() -> ! {
-  // Other libraries can send it: a failure's text is only shown.
+fn test_the_exception_in_a_failure() -> ! {
   assert_eq(shop_thrift.not_found_of(error("x")), none)
   let e = shop_thrift.NotFound_("a").failure()
   assert_eq(shop_thrift.not_found_of(e), shop_thrift.NotFound_("a"))
   // Data that somebody damaged is no exception.
   let broken = NotFound("x", {"exception": e.fields["exception"] ?? "", "data": base64.encode("ab".to_bytes())})
   assert_eq(shop_thrift.not_found_of(broken), none)
+  assert_eq(shop_thrift.sold_out_of(e), none)
 }
 
 fn test_an_address_in_a_message_has_no_password() -> ! {

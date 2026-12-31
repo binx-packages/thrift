@@ -248,17 +248,17 @@ fn test_around_every_call() -> ! {
   let steps: Channel[String] = channel()
   let s = shop()
     .around(fn(c, next) {
-      steps.send("in {c.method} {c.oneway}")
-      let got = next(c)
-      steps.send("out {c.method}")
-      got
-    })
+    steps.send("in {c.method} {c.oneway}")
+    let got = next(c)
+    steps.send("out {c.method}")
+    got
+  })
     .around(fn(c, next) -> thrift.Writer! {
-      if c.method == "count" {
-        return Unauthorized("no key")
-      }
-      next(c)
-    })
+    if c.method == "count" {
+      return Unauthorized("no key")
+    }
+    next(c)
+  })
     .start(26629)
   let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26629")?)
   c.ping("a")

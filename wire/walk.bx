@@ -16,9 +16,9 @@ type Walk {
   limits: Limits
   // The bytes looked at so far. It can be past the last one that came: a
   // text's end is known before the text is there.
-  at: Int = 0
+  at: Int
   // Where the message begins in the bytes it's given.
-  from: Int = 0
+  from: Int
   private begun: Bool = false
   // What is still open: a struct is 0; a list is its kind and how many
   // values are left; a map has two kinds.

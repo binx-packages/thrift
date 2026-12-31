@@ -8,7 +8,6 @@
     thrift.writer, thrift.reader    a struct's bytes, for the generated code
 */
 
-
 export calls.failures.{Problem, bad_call, exception, exception_in, no_answer, problem_of}
 export calls.services.{Call, Method, Service}
 export client.clients.{Client}
