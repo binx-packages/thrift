@@ -301,7 +301,6 @@ type Running {
           some(g) -> {
             if late or g.state.swap(IDLE, OVER) {
               process.stop(g.process)
-              let _ = self.room.guests.forget(key)
             }
           }
           none -> {}
@@ -376,6 +375,7 @@ private fn attend(s: Server, desk: Desk, first: Link, room: Room) {
   let state = shared.number(IDLE)
   let key = room.count.add(1)
   room.guests.put(key, Guest(process.current(), state))
+  spawn see_out(process.current(), room.guests, key)
   let early: Channel[Bytes] = channel()
   var link = first
   link.early = early
@@ -405,8 +405,14 @@ private fn attend(s: Server, desk: Desk, first: Link, room: Room) {
     state.set(IDLE)
     wait = s.idle_ms
   }
-  room.guests.forget(key)
   link.close()
+}
+
+// Takes a client off the list when its process ended, however it did: also
+// when the handler stopped with a mistake.
+private fn see_out(p: Process, guests: shared.Table[Int, Guest], key: Int) {
+  let _ = process.wait(p)
+  guests.forget(key)
 }
 
 private fn allow(link: Link, ms: Int) {

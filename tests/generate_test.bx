@@ -155,7 +155,7 @@ fn test_mistakes_are_said_with_their_line() {
     ["struct A \{ 1: required B b \}\nstruct B \{ 1: required A a \}", "1: A needs an A inside it, which needs another, without an end: make the field optional"],
     ["const i32 A = B", "1: there is no constant called B"],
     ["const i32 A = x.B", "1: x.B isn't known: no file is included as x"],
-    ["const i32 A = B\nconst i32 B = A", "1: a constant that is made of itself"],
+    ["const i32 A = B\nconst i32 B = A", "2: a constant that is made of itself"],
     ["enum E \{ X \}\nconst E A = E.Y", "2: E has no value Y"],
     ["enum E \{ X \}\nconst E A = 5", "2: E has no value 5"],
     ["enum E \{ X \}\nconst E A = 'X'", "2: an enum's value is a name, as Status.PAID"],

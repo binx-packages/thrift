@@ -1,0 +1,145 @@
+/*
+  Clients and servers of this package together, in every protocol and over
+  every transport. (interop/ does it with the official Go library.)
+*/
+
+import calls
+import fs
+import handlers
+import http
+import net
+import process
+import shared
+import shared_thrift
+import shop_thrift
+import thrift
+import time
+import values
+
+let TLS = "tests/data/tls"
+
+fn shop() -> thrift.Server {
+  thrift.server().service(shop_thrift.shop_service(handlers.handlers(shared.number(0))))
+}
+
+// Until something listens on the port.
+fn wait_for(port: Int) -> ! {
+  for _ in 0..200 {
+    match net.connect_within("127.0.0.1", port, 200) {
+      ok(c) -> {
+        c.close()
+        return
+      }
+      err(_) -> time.sleep(10)
+    }
+  }
+  return error("nothing listens on port {port}")
+}
+
+fn test_every_protocol_and_transport() -> ! {
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    for t in [thrift.Framed, thrift.Buffered, thrift.Headers] {
+      if t == thrift.Headers and p == thrift.Json {
+        continue
+      }
+      let s = shop().start(26600)
+      let c = thrift.dial("127.0.0.1:26600").protocol(p).transport(t).connect()
+      calls.all(c, t == thrift.Headers)
+      c.close()
+      s.stop()
+    }
+  }
+}
+
+fn test_compressed() -> ! {
+  let s = shop().start(26601)
+  let c = thrift.dial("127.0.0.1:26601").transport("header").zlib().connect()
+  calls.all(c, true)
+  s.stop()
+}
+
+fn test_several_services_on_one_port() -> ! {
+  let health = shared_thrift.health_service(shared_thrift.HealthServer(ping: fn(_c, w) -> String! { "{w}!" }))
+  let s = shop().service(health).start(26602)
+  let c = thrift.connect("127.0.0.1:26602")
+  calls.all(c.of("Shop"), false)
+  assert_eq(shared_thrift.health_client(c.of("Health")).ping("a")?, "a!")
+  // With two, a plain name belongs to nobody.
+  for other in [c, c.of("Kitchen")] {
+    match shared_thrift.health_client(other).ping("a") {
+      ok(_) -> assert(false, "no such method")
+      err(e) -> {
+        assert_eq(thrift.problem_of(e), thrift.UnknownMethod)
+        assert_eq(values.kind(e), "NotFound")
+      }
+    }
+  }
+  s.stop()
+
+  let d = shop().service(health).default_service("Health").start(26602)
+  let c2 = thrift.connect("127.0.0.1:26602")
+  assert_eq(shared_thrift.health_client(c2).ping("a")?, "a!")
+  d.stop()
+}
+
+fn test_a_unix_socket() -> ! {
+  let path = "{fs.temp_dir()?}/shop.sock"
+  let s = shop().start_unix(path, net.OnlyMe)
+  let c = thrift.connect("unix:{path}")
+  calls.all(c, false)
+  s.stop()
+}
+
+// ================================================================ TLS
+
+fn test_tls_with_certificates_on_both_sides() -> ! {
+  let who: Channel[String] = channel()
+  let s = shop()
+    .with_tls("{TLS}/server.pem", "{TLS}/server.key")
+    .require_clients("{TLS}/client-ca.pem")
+    .around(fn(c, next) {
+      who.send(c.subject)
+      next(c)
+    })
+    .start(26603)
+  let d = thrift.dial("tls://localhost:26603").with_ca("{TLS}/ca.pem")
+  let c = d.with_cert("{TLS}/client.pem", "{TLS}/client.key").connect()
+  assert_eq(shop_thrift.shop_client(c).ping("a")?, "a")
+  assert((who.receive() ?? "").contains("montreal-payments"), "the certificate's name")
+
+  // Without a certificate, nobody comes in.
+  match d.connect_timeout(2_000).timeout(2_000).connect() {
+    ok(other) -> match shop_thrift.shop_client(other).ping("a") {
+      ok(_) -> assert(false, "a certificate is needed")
+      err(e) -> assert_eq(values.kind(e), "Unavailable")
+    }
+    err(e) -> assert_eq(values.kind(e), "Unavailable")
+  }
+  s.stop()
+}
+
+fn test_a_server_that_nobody_vouches_for() -> ! {
+  let s = shop().with_tls("{TLS}/server.pem", "{TLS}/server.key").at("127.0.0.1").start(26604)
+  match thrift.connect("tls://localhost:26604") {
+    ok(_) -> assert(false, "the system doesn't know this authority")
+    err(e) -> assert(e.message.contains("certificate"), e.message)
+  }
+  s.stop()
+}
+
+// ================================================================ HTTP
+
+fn test_over_http() -> ! {
+  let app = http.routes().post("/thrift", shop().handler()?)
+  let server = spawn app.serve(26605)
+  wait_for(26605)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    let seen: Channel[Map[String, String]] = channel()
+    let c = thrift.dial("http://127.0.0.1:26605/thrift").protocol(p).on_headers(fn(_, h) { seen.send(h) }).lazy()
+    let client = shop_thrift.shop_client(c.with_header("city", "Laval"))
+    assert_eq(client.get_order(values.ORDER_ID)?.city, "Laval")
+    assert_eq((seen.receive() ?? {})["oven"] ?? "", "hot")
+    client.visit("/")
+  }
+  process.stop(server)
+}

@@ -1,0 +1,434 @@
+/*
+  What a server can do to a client, and the client's settings: most of
+  these talk to a pretend server that answers what the test says.
+*/
+
+import handlers
+import base64
+import http
+import net
+import process
+import shared
+import shared_thrift
+import shop_thrift.{ShopClient}
+import thrift
+import time
+import values
+
+// Answers each frame with what `answer` gives for it; "" is no answer, and
+// "close" closes the connection.
+fn pretend(port: Int, answer: fn(Bytes) -> Bytes) -> net.Listener! {
+  let l = net.listen_at(port)
+  spawn take(l, answer)
+  l
+}
+
+fn take(l: net.Listener, answer: fn(Bytes) -> Bytes) -> ! {
+  l.serve(fn(c: net.Conn) {
+    while true {
+      match c.read_bytes() {
+        some(b) -> {
+          let back = answer(b)
+          if back.to_string_lossy() == "close" {
+            break
+          }
+          c.write_bytes(back)
+        }
+        none -> break
+      }
+    }
+  }, net.Limits())
+}
+
+// A framed answer to call `sequence`, whose body `write` adds.
+fn answer(name: String, sort: Int, sequence: Int, write: fn(thrift.Writer) -> thrift.Writer) -> Bytes {
+  var w = thrift.writer("binary")
+  w.envelope(name, sort, sequence)
+  let body = write(w).done() catch _ { "".to_bytes() }
+  var out: List[Byte] = []
+  out.push_int32_be(body.len())
+  out.append(body)
+  out.to_bytes()
+}
+
+// success: a text
+fn word(w: thrift.Writer, text: String) -> thrift.Writer {
+  var out = w
+  let was = out.open()
+  out.field(11, 0, "success")
+  out.string(text)
+  out.close(was)
+  out
+}
+
+fn empty(w: thrift.Writer) -> thrift.Writer {
+  var out = w
+  let was = out.open()
+  out.close(was)
+  out
+}
+
+// The number of the call in a frame that asks for `ping`.
+fn number(frame: Bytes) -> Int {
+  frame.int32_be(16)
+}
+
+fn ping_fails(port: Int, wanted: String) -> ! {
+  let c = thrift.dial("127.0.0.1:{port}").timeout(500).connect()
+  match shop_thrift.shop_client(c).ping("a") {
+    ok(w) -> assert(false, "it gave {w} instead of: {wanted}")
+    err(e) -> assert(e.message.contains(wanted), "{e.message} instead of: {wanted}")
+  }
+  c.close()
+}
+
+// ================================================================ answers that are wrong
+
+fn test_answers_to_something_else() -> ! {
+  let cases: Map[String, fn(Bytes) -> Bytes] = {
+    "the answer is to another call": fn(b: Bytes) => answer("ping", 2, number(b) + 1, fn(w) => word(w, "a")),
+    "the answer is to another method": fn(b: Bytes) => answer("pong", 2, number(b), fn(w) => word(w, "a")),
+    "a message of type 1 came instead": fn(b: Bytes) => answer("ping", 1, number(b), fn(w) => word(w, "a")),
+    "the server answered ping without a value": fn(b: Bytes) => answer("ping", 2, number(b), fn(w) => empty(w)),
+    "ping: unknown": fn(b: Bytes) => answer("ping", 3, number(b), fn(w) => empty(w)),
+    "closed the connection without an answer": fn(_: Bytes) => "close".to_bytes(),
+    "no answer to ping from 127.0.0.1:26650 within 500 ms": fn(_: Bytes) => "".to_bytes(),
+    "a frame of 1073741824 bytes: the limit is 16384000": fn(_: Bytes) => values.from_hex("40000000"),
+    "a frame of -1 bytes": fn(_: Bytes) => values.from_hex("ffffffff"),
+    "another version of the binary protocol": fn(_: Bytes) => values.from_hex("00000004 ffffffff"),
+  }
+  for wanted, run in cases {
+    let l = pretend(26650, run)
+    ping_fails(26650, wanted)
+    l.close_listener()
+  }
+}
+
+// A server that sends without an end is stopped by the time limit, with
+// little in memory.
+fn test_an_answer_that_never_ends() -> ! {
+  let l = net.listen_at(26651)
+  spawn drip(l)
+  let started = time.now_ms()
+  ping_fails(26651, "no answer to ping")
+  assert(time.now_ms() - started < 2_000, "{time.now_ms() - started} ms")
+  l.close_listener()
+}
+
+fn drip(l: net.Listener) -> ! {
+  l.serve(fn(c: net.Conn) {
+    c.write_bytes(values.from_hex("00f00000"))
+    while c.write_bytes("a".to_bytes()) {
+      time.sleep(20)
+    }
+  }, net.Limits())
+}
+
+fn test_a_long_failure_is_cut() -> ! {
+  let l = pretend(26652, fn(b) => answer("ping", 3, number(b), fn(w) {
+    var out = w
+    let was = out.open()
+    out.field(11, 1, "message")
+    out.string("é".repeat(100_000))
+    out.field(8, 2, "type")
+    out.i32(77)
+    out.field(8, 3, "more")
+    out.i32(1)
+    out.close(was)
+    out
+  }))
+  let c = thrift.connect("127.0.0.1:26652")
+  match shop_thrift.shop_client(c).ping("a") {
+    ok(_) -> assert(false, "a failure")
+    err(e) -> {
+      assert(e.message.len() < 2_100, "{e.message.len()} bytes")
+      assert_eq(thrift.problem_of(e), thrift.Unknown)
+    }
+  }
+  l.close_listener()
+}
+
+fn test_more_than_the_answer() -> ! {
+  // Two answers at once: the second one is nobody's, and must not be taken
+  // for the next call's.
+  let l = pretend(26653, fn(b) {
+    let one = answer("ping", 2, number(b), fn(w) => word(w, "first"))
+    one + answer("ping", 2, number(b) + 1, fn(w) => word(w, "forged"))
+  })
+  let client = shop_thrift.shop_client(thrift.connect("127.0.0.1:26653")?)
+  assert_eq(client.ping("a")?, "first")
+  assert_eq(client.ping("a")?, "first")
+  l.close_listener()
+}
+
+// ================================================================ secrets
+
+// A server, or a proxy, that repeats every header it got.
+fn test_a_secret_header_never_comes_back() -> ! {
+  let key = "Bearer s3cr3t-k3y-of-montreal"
+  let echo = fn(c: thrift.Call, text: fn(String) -> Error) -> Error { text("you sent {c.header("authorization")}, that is {c.header("authorization").slice(7, 29)}") }
+  var h = handlers.handlers(shared.number(0))
+  h.get_order = fn(c, id) -> shop_thrift.Order! {
+    match id.slice(0, 1) {
+      "0" -> echo(c, fn(t) => shop_thrift.NotFound_(t).failure())
+      "1" -> echo(c, fn(t) => shared_thrift.Closed_(t).failure())
+      _ -> echo(c, fn(t) => Forbidden(t))
+    }
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h))
+  let running = s.start(26654)
+  let web = spawn http.routes().post("/thrift", s.handler()?).post("/broken", fn(r) => http.text(r.header("authorization") ?? "").status(500)).serve(26655)
+  time.sleep(100)
+
+  let base = [
+    thrift.dial("127.0.0.1:26654").transport("header"),
+    thrift.dial("http://127.0.0.1:26655/thrift"),
+    thrift.dial("http://127.0.0.1:26655/broken"),
+  ]
+  for d in base {
+    let c = d.header("authorization", key).header("x", "1").lazy()
+    for first in ["0", "1", "2"] {
+      match shop_thrift.shop_client(c).get_order("{first}0000000-0000-0000-0000-000000000000") {
+        ok(_) -> assert(false, "a failure")
+        err(e) -> {
+          var all = e.message
+          for k, v in e.fields {
+            all = "{all} {k} {v} {(base64.decode(v) ?? "".to_bytes()).to_string_lossy()}"
+          }
+          match shop_thrift.not_found_of(e) {
+            some(x) -> {
+              all += x.id
+              assert(x.id.starts_with("you sent ***"), x.id)
+            }
+            none -> {}
+          }
+          assert(not all.contains("s3cr3t"), all)
+        }
+      }
+    }
+  }
+  process.stop(web)
+  running.stop()
+}
+
+// ================================================================ connections
+
+fn count_connections(ports: Channel[String]) -> thrift.Server {
+  let h = handlers.handlers(shared.number(0))
+  thrift.server().service(shop_thrift.shop_service(h)).around(fn(c, next) {
+    ports.send(c.method)
+    next(c)
+  })
+}
+
+fn test_a_connection_is_used_again() -> ! {
+  let calls: Channel[String] = channel()
+  let s = count_connections(calls).start(26656)
+  let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26656")?)
+  for _ in 0..50 {
+    c.ping("a")
+  }
+  assert_eq(s.clients(), 1)
+
+  // The server went away and came back: the next call finds out before it
+  // sends anything.
+  s.stop()
+  let again = count_connections(calls).start(26656)
+  assert_eq(c.ping("b")?, "b")
+  again.stop()
+  match c.ping("c") {
+    ok(_) -> assert(false, "nobody is there")
+    err(e) -> assert_eq(values.kind(e), "Unavailable")
+  }
+}
+
+fn pings(c: ShopClient, done: Channel[String!]) {
+  done.send(c.ping("a"))
+}
+
+fn test_many_processes_share_the_connections() -> ! {
+  var h = handlers.handlers(shared.number(0))
+  h.ping = fn(_c, w) -> String! {
+    time.sleep(20)
+    w
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).start(26657)
+  let base = thrift.dial("127.0.0.1:26657").connections(5).connect()
+  let c = shop_thrift.shop_client(base)
+  let done: Channel[String!] = channel()
+  for _ in 0..50 {
+    spawn pings(c, done)
+  }
+  for _ in 0..50 {
+    let one: String! = done.receive() ?? "nothing"
+    assert_eq(one?, "a")
+  }
+  assert(s.clients() <= 5, "{s.clients()} connections")
+
+  // All busy for longer than a call may take.
+  for _ in 0..5 {
+    spawn pings(c, done)
+  }
+  time.sleep(5)
+  match shop_thrift.shop_client(base.within(5)).ping("a") {
+    ok(_) -> assert(false, "all are busy")
+    err(e) -> assert(e.message.contains("all 5 connections are busy"), e.message)
+  }
+  s.stop()
+}
+
+fn test_a_process_that_stops_gives_its_place_back() -> ! {
+  var h = handlers.handlers(shared.number(0))
+  h.ping = fn(_c, w) -> String! {
+    if w == "a" {
+      time.sleep(5_000)
+    }
+    w
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).grace(0).start(26658)
+  let c = shop_thrift.shop_client(thrift.dial("127.0.0.1:26658").connections(1).connect()?)
+  let done: Channel[String!] = channel()
+  let p = spawn pings(c, done)
+  time.sleep(50)
+  process.stop(p)
+  assert_eq(c.ping("b")?, "b")
+  s.stop()
+}
+
+fn test_an_old_connection_is_not_used() -> ! {
+  let calls: Channel[String] = channel()
+  let s = count_connections(calls).start(26659)
+  let c = shop_thrift.shop_client(thrift.dial("127.0.0.1:26659").idle(50).connect()?)
+  c.ping("a")
+  time.sleep(100)
+  c.ping("a")
+  time.sleep(20)
+  assert_eq(s.clients(), 1)
+  c.client.close()
+  match c.ping("a") {
+    ok(_) -> assert(false, "closed")
+    err(e) -> assert_eq(e.message, "thrift: the client was closed")
+  }
+  s.stop()
+}
+
+// Closed while a call is under way: its connection isn't kept.
+fn test_closed_in_the_middle_of_a_call() -> ! {
+  var h = handlers.handlers(shared.number(0))
+  h.ping = fn(_c, w) -> String! {
+    time.sleep(100)
+    w
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).start(26660)
+  let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26660")?)
+  let done: Channel[String!] = channel()
+  spawn pings(c, done)
+  time.sleep(30)
+  c.client.close()
+  let one: String! = done.receive() ?? "nothing"
+  assert_eq(one?, "a")
+  time.sleep(30)
+  assert_eq(s.clients(), 0)
+  s.stop()
+}
+
+// ================================================================ settings
+
+fn test_addresses_and_settings_that_can_not_be() {
+  let d = thrift.dial("127.0.0.1:1")
+  let cases = {
+    "\"montreal\" isn't an address": thrift.dial("montreal"),
+    "\"montreal:0\" isn't an address": thrift.dial("montreal:0"),
+    "\"a/b:80\" isn't an address": thrift.dial("a/b:80"),
+    "\":80\" isn't an address": thrift.dial(":80"),
+    "a Unix socket's address is unix:/its/path": thrift.dial("unix:"),
+    "the http transport needs an address": d.transport("http"),
+    "headers and zlib need": d.header("a", "b"),
+    "headers and zlib need ": d.zlib(),
+    "the header transport carries": d.transport("header").protocol("json"),
+    "a certificate is of no use without TLS: write tls://127.0.0.1:1": d.with_ca("ca.pem"),
+    "both its file and its private key's file": d.with_cert("a.pem", ""),
+    "simple JSON is only for writing": d.protocol("simple json"),
+    "is below 1": d.timeout(0),
+    "a limit is below 1": d.limits(thrift.Limits(max_depth: 0)),
+  }
+  for wanted, one in cases {
+    match one.connect() {
+      ok(_) -> assert(false, wanted)
+      err(e) -> assert(e.message.contains(wanted.trim()), e.message)
+    }
+  }
+}
+
+fn test_nobody_there() {
+  for a in ["127.0.0.1:26661", "[::1]:26661", "tls://127.0.0.1:26661", "unix:/nowhere.sock", "http://127.0.0.1:26661/"] {
+    match thrift.dial(a).connect_timeout(500).lazy() {
+      ok(c) -> match shop_thrift.shop_client(c).ping("a") {
+        ok(_) -> assert(false, a)
+        err(e) -> assert(values.kind(e) != "Failed", "{a}: {e.message}")
+      }
+      err(e) -> assert(false, e.message)
+    }
+  }
+}
+
+fn test_an_address_from_a_stranger() {
+  // It leads to this computer: refused before anything is sent.
+  for a in ["127.0.0.1:26662", "tls://127.0.0.1:26662", "http://127.0.0.1:26662/"] {
+    match thrift.dial(a).public_only().lazy() {
+      ok(c) -> match shop_thrift.shop_client(c).ping("a") {
+        ok(_) -> assert(false, a)
+        err(e) -> assert_eq(values.kind(e), "Forbidden")
+      }
+      err(e) -> assert(false, e.message)
+    }
+  }
+}
+
+fn test_https_with_its_own_authority() -> ! {
+  let s = thrift.server().service(shop_thrift.shop_service(handlers.handlers(shared.number(0))))
+  let run = s.handler()
+  let t = "tests/data/tls"
+  let web = spawn http.serve_tls(26663, "{t}/server.pem", "{t}/server.key", run)
+  time.sleep(100)
+  let d = thrift.dial("https://localhost:26663/").with_ca("{t}/ca.pem").with_cert("{t}/client.pem", "{t}/client.key")
+  assert_eq(shop_thrift.shop_client(d.connect()?).ping("a")?, "a")
+  process.stop(web)
+}
+
+fn test_around_every_call() -> ! {
+  let steps: Channel[String] = channel()
+  let s = count_connections(channel()).start(26664)
+  let d = thrift.dial("127.0.0.1:26664").around(fn(method, next) {
+    steps.send("in {method}")
+    let got = next()
+    steps.send("out {method}")
+    got
+  }).around(fn(method, next) -> thrift.Reader! {
+    // Tries once more.
+    if method == "count" {
+      return Unavailable("not today")
+    }
+    next()
+  })
+  let c = shop_thrift.shop_client(d.connect()?)
+  c.ping("a")
+  match c.count() {
+    ok(_) -> assert(false, "refused here")
+    err(e) -> assert_eq(e.message, "not today")
+  }
+  c.visit("/")
+  for wanted in ["in ping", "out ping", "in count", "in visit", "out visit"] {
+    assert_eq(steps.receive(), wanted)
+  }
+  s.stop()
+}
+
+fn test_the_headers_of_an_answer() -> ! {
+  let seen: Channel[String] = channel()
+  let s = count_connections(channel()).start(26665)
+  let c = thrift.dial("127.0.0.1:26665").transport("header").header("city", "Laval").on_headers(fn(method, h) { seen.send("{method} {h["oven"] ?? ""}") }).connect()
+  shop_thrift.shop_client(c).get_order(values.ORDER_ID)
+  assert_eq(seen.receive(), "getOrder hot")
+  s.stop()
+}

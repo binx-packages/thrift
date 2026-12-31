@@ -1,0 +1,411 @@
+/*
+  What strangers do to a server, and its settings.
+*/
+
+import handlers
+import http
+import net
+import shared
+import shop_thrift
+import thrift
+import time
+import values.{from_hex}
+
+fn shop() -> thrift.Server {
+  thrift.server().service(shop_thrift.shop_service(handlers.handlers(shared.number(0))))
+}
+
+// A framed binary call: ping(word: "a").
+fn ping_bytes() -> Bytes {
+  let body = from_hex("80010001 00000004 70696e67 00000007 0b0001 00000001 61 00")
+  var out: List[Byte] = []
+  out.push_int32_be(body.len())
+  out.append(body)
+  out.to_bytes()
+}
+
+// Sends bytes, and gives what comes back until the server closes, or
+// "open" when it doesn't.
+fn sent(port: Int, data: Bytes, ms: Int) -> String! {
+  let c = net.connect_within("127.0.0.1", port, 1_000)
+  c.write_bytes(data)
+  var back: List[Byte] = []
+  let last = time.now_ms() + ms
+  while true {
+    match c.read_bytes_within(last - time.now_ms() < 0 ? 0 : last - time.now_ms()) {
+      ok(some(b)) -> back.append(b)
+      ok(none) -> {
+        c.close()
+        return back.to_bytes().hex()
+      }
+      err(_) -> {
+        c.close()
+        return "open {back.to_bytes().hex()}"
+      }
+    }
+  }
+}
+
+fn still_good(port: Int) -> ! {
+  let c = thrift.connect("127.0.0.1:{port}")
+  assert_eq(shop_thrift.shop_client(c).ping("still here")?, "still here")
+  c.close()
+}
+
+// ================================================================ bytes that are no call
+
+fn test_what_is_not_thrift_ends_the_connection() -> ! {
+  let s = shop().start(26620)
+  let cases = [
+    // An HTTP request, a TLS greeting, a frame of 2 GB, one of 1 GB.
+    "GET / HTTP/1.1\r\nHost: a\r\n\r\n".to_bytes().hex(),
+    "16030100",
+    "7fffffff 80010001",
+    "3fffffff 80010001",
+    // Frames with nothing, with too little, in no protocol, without a version.
+    "00000000 00000000",
+    "00000001 80",
+    "00000004 55555555",
+    "00000016 00000004 70696e67 01 00000007 0b0001 00000001 61 00",
+    // Without a frame: a version that isn't, a name without an end.
+    "80020001 00000004",
+    "80010001 7fffffff",
+    "8222 01 01 61 00",
+    // A frame with a broken message in it.
+    "00000005 80010001 00",
+    "0000000e 0fff 0000 00000000 ffff 00 00 00 00",
+  ]
+  for hex in cases {
+    let back = sent(26620, from_hex(hex.replace("\n", "")), 3_000)
+    assert_eq("{hex}: {back}", "{hex}: ")
+  }
+  still_good(26620)
+  s.stop()
+}
+
+fn test_a_broken_struct_is_answered() -> ! {
+  // The message can be understood, its arguments can't: the client learns
+  // why, and the connection goes on.
+  let s = shop().start(26621)
+  let bad = from_hex("00000019 80010001 00000004 70696e67 00000007 0b0001 000000ff 61 00")
+  var both = bad.to_list()
+  both.append(ping_bytes())
+  let back = sent(26621, both.to_bytes(), 300)
+  assert(back.starts_with("open "), back)
+  // 80010003: a failure. 0b0001: its text. 00000007: "protocol error".
+  assert(back.contains("80010003"), back)
+  assert(back.contains("0800020000000700"), back)
+  assert(back.contains("80010002"), "and the second call's answer: {back}")
+  s.stop()
+}
+
+fn test_messages_that_are_no_call() -> ! {
+  let s = shop().start(26622)
+  // An answer (2) instead of a call, a method that doesn't exist, and that
+  // one again as oneway: nobody waits for an answer then.
+  let answer = sent(26622, from_hex("00000011 80010002 00000004 70696e67 00000007 00"), 300)
+  assert(answer.contains("0800020000000200"), answer)
+  let unknown = sent(26622, from_hex("0000000e 80010001 00000001 7a 00000007 00"), 300)
+  assert(unknown.contains("0800020000000100"), unknown)
+  let silent = sent(26622, from_hex("0000000e 80010004 00000001 7a 00000007 00"), 300)
+  assert_eq(silent, "open ")
+  s.stop()
+}
+
+fn test_messages_from_before_2008() -> ! {
+  // Without a version: the name first.
+  let old = from_hex("00000016 00000004 70696e67 01 00000007 0b0001 00000001 61 00")
+  let s = shop().old_clients().start(26623)
+  let back = sent(26623, old, 300)
+  assert_eq(back, "open 000000160000000470696e6702000000070b0000000000016100")
+  let c = thrift.dial("127.0.0.1:26623").protocol("old binary").connect()
+  assert_eq(shop_thrift.shop_client(c).ping("a")?, "a")
+  s.stop()
+}
+
+// ================================================================ limits
+
+fn test_a_message_has_a_largest_size() -> ! {
+  let s = shop().limits(thrift.Limits(max_message: 1_000)).start(26624)
+  let long = "a".repeat(2_000)
+  for t in [thrift.Framed, thrift.Buffered] {
+    let c = thrift.dial("127.0.0.1:26624").transport(t).connect()
+    match shop_thrift.shop_client(c).ping(long) {
+      ok(_) -> assert(false, "too large")
+      err(e) -> assert_eq(values.kind(e), "Unavailable")
+    }
+    assert_eq(shop_thrift.shop_client(c).ping("a")?, "a")
+  }
+  s.stop()
+}
+
+fn test_silence_ends() -> ! {
+  let s = shop().patience(200).idle(400).start(26625)
+  let started = time.now_ms()
+  // Nothing at all; a piece of a length; a piece of a frame; one byte now
+  // and then, which isn't silence but isn't a message either.
+  for hex in ["", "0000", "00000010 8001"] {
+    assert_eq(sent(26625, from_hex(hex), 3_000)?, "")
+  }
+  assert(time.now_ms() - started < 2_500, "{time.now_ms() - started} ms")
+
+  let c = net.connect_within("127.0.0.1", 26625, 1_000)
+  let slow = time.now_ms()
+  var open = true
+  for i in 0..100 {
+    if not open {
+      break
+    }
+    c.write_bytes(from_hex(i == 0 ? "00000100 8001" : "00"))
+    match c.read_bytes_within(20) {
+      ok(none) -> open = false
+      _ -> {}
+    }
+  }
+  assert(not open and time.now_ms() - slow < 1_500, "a slow message has an end")
+
+  // After a call, a client may think longer.
+  let good = net.connect_within("127.0.0.1", 26625, 1_000)
+  good.write_bytes(ping_bytes())
+  let _ = good.read_bytes_within(1_000)
+  time.sleep(250)
+  good.write_bytes(ping_bytes())
+  match good.read_bytes_within(1_000) {
+    ok(some(_)) -> {}
+    _ -> assert(false, "250 ms between two calls are fine")
+  }
+  match good.read_bytes_within(2_000) {
+    ok(none) -> {}
+    _ -> assert(false, "400 ms aren't")
+  }
+  s.stop()
+}
+
+fn test_one_visitor_does_not_take_every_place() -> ! {
+  let doors = net.Limits(per_visitor: 3, private_addresses: true)
+  let s = shop().connections(doors).start(26626)
+  var held: List[net.Conn] = []
+  for _ in 0..3 {
+    let c = net.connect_within("127.0.0.1", 26626, 1_000)
+    c.write_bytes(ping_bytes())
+    let _ = c.read_bytes_within(1_000)
+    held.push(c)
+  }
+  assert_eq(s.clients(), 3)
+  assert_eq(sent(26626, ping_bytes(), 1_000)?, "")
+  for c in held {
+    c.close()
+  }
+  s.stop()
+}
+
+fn test_wrong_settings_are_refused() {
+  let empty = thrift.server()
+  let one = shop()
+  let twice = one.service(shop_thrift.shop_service(handlers.handlers(shared.number(0))))
+  let cases = {
+    "a server without a service": empty,
+    "a time below 1 ms": one.idle(0),
+    "two services called Shop": twice,
+    "no service called Kitchen": one.default_service("Kitchen"),
+    ".require_clients() needs .with_tls": one.require_clients("ca.pem"),
+    "leave .at() out": one.with_tls("a", "b").require_clients("c").at("127.0.0.1"),
+    "a limit is below 1": one.limits(thrift.Limits(max_message: 0)),
+  }
+  for wanted, s in cases {
+    match s.start(26627) {
+      ok(_) -> assert(false, wanted)
+      err(e) -> assert(e.message.contains(wanted), e.message)
+    }
+  }
+}
+
+// ================================================================ failures
+
+fn test_what_a_client_learns_of_a_failure() -> ! {
+  let told: Channel[String] = channel()
+  let s = shop().on_failure(fn(c, e) { told.send("{c.service}.{c.method}: {e.message}") }).start(26628)
+  let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26628")?)
+  match c.get_order("20000000-0000-0000-0000-000000000000") {
+    ok(_) -> assert(false, "the oven is broken")
+    err(e) -> assert_eq(e.message, "thrift: getOrder: internal error")
+  }
+  assert_eq(told.receive(), "Shop.getOrder: the oven is broken")
+  s.stop()
+
+  let open = shop().show_failures().start(26628)
+  let o = shop_thrift.shop_client(thrift.connect("127.0.0.1:26628")?)
+  match o.get_order("20000000-0000-0000-0000-000000000000") {
+    ok(_) -> assert(false, "the oven is broken")
+    err(e) -> assert_eq(e.message, "thrift: getOrder: the oven is broken")
+  }
+  open.stop()
+}
+
+fn test_around_every_call() -> ! {
+  let steps: Channel[String] = channel()
+  let s = shop()
+    .around(fn(c, next) {
+      steps.send("in {c.method} {c.oneway}")
+      let got = next(c)
+      steps.send("out {c.method}")
+      got
+    })
+    .around(fn(c, next) -> thrift.Writer! {
+      if c.method == "count" {
+        return Unauthorized("no key")
+      }
+      next(c)
+    })
+    .start(26629)
+  let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26629")?)
+  c.ping("a")
+  match c.count() {
+    ok(_) -> assert(false, "refused")
+    err(e) -> assert_eq(e.message, "thrift: count: no key")
+  }
+  c.visit("/")
+  for wanted in ["in ping false", "out ping", "in count false", "in visit true", "out visit"] {
+    assert_eq(steps.receive(), wanted)
+  }
+  s.stop()
+}
+
+fn test_a_handler_that_stops_takes_nobody_along() -> ! {
+  var h = handlers.handlers(shared.number(0))
+  h.ping = fn(_c, w) -> String! {
+    if w == "panic" {
+      panic("a mistake in the handler")
+    }
+    w
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).start(26630)
+  let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26630")?)
+  match c.ping("panic") {
+    ok(_) -> assert(false, "it panicked")
+    err(e) -> assert(e.message.contains("closed the connection without an answer"), e.message)
+  }
+  assert_eq(c.ping("a")?, "a")
+  s.stop()
+}
+
+// ================================================================ the call
+
+fn test_whether_the_client_is_still_there() -> ! {
+  let seen: Channel[Bool] = channel()
+  var h = handlers.handlers(shared.number(0))
+  h.ping = fn(c, w) -> String! {
+    for _ in 0..200 {
+      if c.left() {
+        seen.send(true)
+        return w
+      }
+      if w == "quick" {
+        break
+      }
+      time.sleep(10)
+    }
+    seen.send(false)
+    w
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).start(26631)
+  let gone = net.connect_within("127.0.0.1", 26631, 1_000)
+  gone.write_bytes(ping_bytes())
+  time.sleep(50)
+  gone.close()
+  assert_eq(seen.receive(), true)
+
+  // Two calls at once: the second isn't lost by looking.
+  let c = net.connect_within("127.0.0.1", 26631, 1_000)
+  let one = from_hex("0000001d 80010001 00000004 70696e67 00000007 0b0001 00000005 717569636b 00")
+  c.write_bytes(one)
+  c.write_bytes(one)
+  var back = 0
+  while back < 2 * 32 {
+    match c.read_bytes_within(1_000) {
+      ok(some(b)) -> back += b.len()
+      _ -> break
+    }
+  }
+  assert_eq(back, 2 * 33)
+  s.stop()
+}
+
+fn test_who_calls() -> ! {
+  let who: Channel[thrift.Call] = channel()
+  let s = shop().around(fn(c, next) {
+    who.send(c)
+    next(c)
+  }).start(26632)
+  let c = thrift.dial("127.0.0.1:26632").transport("header").protocol("compact").header("City", "Laval").connect()
+  shop_thrift.shop_client(c).ping("a")
+  match who.receive() {
+    some(call) -> {
+      assert_eq(call.address, "127.0.0.1")
+      assert_eq(call.subject, "")
+      assert_eq(call.service, "Shop")
+      assert_eq(call.header("city"), "Laval")
+      assert_eq(call.header("shop"), "")
+      assert_eq(call.protocol, thrift.Compact)
+      assert_eq(call.transport, thrift.Headers)
+    }
+    none -> assert(false, "no call")
+  }
+  // Without headers in the transport, an answer's header goes nowhere.
+  let plain = thrift.Call("", "")
+  plain.set_header("a", "b")
+  assert(not plain.left(), "nobody to leave")
+  s.stop()
+}
+
+// ================================================================ stopping
+
+fn ping_into(c: shop_thrift.ShopClient, got: Channel[String!]) {
+  got.send(c.ping("a"))
+}
+
+fn test_a_call_under_way_ends_before_the_server() -> ! {
+  var h = handlers.handlers(shared.number(0))
+  h.ping = fn(_c, w) -> String! {
+    time.sleep(300)
+    w
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).start(26633)
+  let c = shop_thrift.shop_client(thrift.connect("127.0.0.1:26633")?)
+  let got: Channel[String!] = channel()
+  spawn ping_into(c, got)
+  time.sleep(100)
+  s.stop()
+  assert_eq(got.receive() ?? "nothing", "a")
+  s.wait()
+
+  // A grace of nothing ends it at once.
+  let hard = thrift.server().service(shop_thrift.shop_service(h)).start(26633)
+  let c2 = shop_thrift.shop_client(thrift.connect("127.0.0.1:26633")?)
+  spawn ping_into(c2, got)
+  time.sleep(100)
+  let before = time.now_ms()
+  hard.stop_now()
+  assert(time.now_ms() - before < 200, "at once")
+  let last: String! = got.receive() ?? "nothing"
+  match last {
+    ok(w) -> assert(false, "it was ended, but gave {w}")
+    err(e) -> assert_eq(values.kind(e), "Unavailable")
+  }
+}
+
+// ================================================================ HTTP
+
+fn test_http_requests_that_are_no_call() -> ! {
+  let run = shop().limits(thrift.Limits(max_message: 100)).handler()
+  let post = fn(body: String) -> http.Response { run(http.incoming("POST", "/thrift").with_body(body, "application/x-thrift")) }
+  assert_eq(run(http.incoming("GET", "/thrift")).code, 405)
+  assert_eq(post("").code, 400)
+  assert_eq(post("hello").code, 400)
+  assert_eq(post("[1,\"ping\",1,7,").code, 400)
+  assert_eq(post(" ".repeat(101)).code, 413)
+  let good = post("[1,\"ping\",1,7,\{\"1\":\{\"str\":\"a\"\}\}]")
+  assert_eq(good.body, "[1,\"ping\",2,7,\{\"0\":\{\"str\":\"a\"\}\}]")
+  assert_eq(good.content_type, "application/x-thrift")
+  assert_eq(post("[1,\"visit\",4,7,\{\}]").body, "")
+}
