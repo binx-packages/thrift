@@ -1,0 +1,329 @@
+/*
+  Thrift's JSON as the binary protocol's bytes:
+
+    \{"1":\{"str":"Montreal"},"2":\{"lst":["i32",2,5,7]}}
+
+  Each value says what it is, so this needs no .thrift file. Binary values
+  stay base64 here: only the program that reads them knows which are.
+*/
+
+import json
+import math
+import wire.kinds.{NAMES, STRUCT}
+import wire.limits.{Limits, beyond, broken}
+import wire.uuids.{uuid_bytes}
+
+fn from_json(data: Bytes, limits: Limits) -> Bytes! {
+  var p = Parsing(data: data, limits: limits)
+  p.value(STRUCT)
+  p.end()
+  p.out.to_bytes()
+}
+
+type JsonMessage {
+  name: String
+  sort: Int
+  sequence: Int
+  data: Bytes
+}
+
+// [1,"get",1,7,\{...}]
+fn message_from_json(data: Bytes, limits: Limits) -> JsonMessage! {
+  var p = Parsing(data: data, limits: limits)
+  p.sign("[")
+  let version = p.whole("the version")
+  if version != 1 {
+    return broken("JSON of version {version}, not 1")
+  }
+  p.sign(",")
+  let name = p.text()
+  p.sign(",")
+  let sort = p.whole("the message's sort")
+  p.sign(",")
+  let sequence = p.whole("the sequence number")
+  p.sign(",")
+  p.value(STRUCT)
+  p.sign("]")
+  p.end()
+  if name.len() > 1024 {
+    return broken("a method's name of {name.len()} bytes")
+  }
+  JsonMessage(name, sort, sequence, p.out.to_bytes())
+}
+
+private type Parsing {
+  data: Bytes
+  limits: Limits
+  at: Int = 0
+  depth: Int = 0
+  out: List[Byte] = []
+
+  // One value of a kind (by its number in kinds.bx), added to `out`.
+  var fn value(self, kind: Int) -> ! {
+    match kind {
+      2 -> {
+        let n = self.within(0, 1, "a bool")
+        self.out.push(n)
+      }
+      3 -> {
+        let n = self.within(-128, 127, "an i8")
+        self.out.push(n & 255)
+      }
+      6 -> {
+        let n = self.within(-32768, 32767, "an i16")
+        self.out.push_int16_be(n)
+      }
+      8 -> {
+        let n = self.within(-2147483648, 2147483647, "an i32")
+        self.out.push_int32_be(n)
+      }
+      10 -> {
+        let n = self.whole("an i64")
+        self.out.push_int64_be(n)
+      }
+      4 -> {
+        let x = self.real()
+        self.out.push_int64_be(math.float_bits(x))
+      }
+      11 -> {
+        let b = self.text().to_bytes()
+        self.out.push_int32_be(b.len())
+        self.out.append(b)
+      }
+      12 -> self.struct()
+      13 -> self.map()
+      14, 15 -> self.list()
+      _ -> {
+        let text = self.text()
+        match uuid_bytes(text) {
+          some(b) -> self.out.append(b)
+          none -> return self.wrong("a uuid that isn't one")
+        }
+      }
+    }
+    if self.out.len() > self.limits.max_memory {
+      return beyond("a JSON message that would take too much memory", "max_memory", self.limits.max_memory)
+    }
+  }
+
+  private var fn struct(self) -> ! {
+    self.deeper()
+    self.sign("\{")
+    var more = not self.sees("}")
+    while more {
+      let id = self.within(-32768, 32767, "a field's number")
+      self.sign(":")
+      self.sign("\{")
+      let kind = self.kind()
+      self.sign(":")
+      self.out.push(kind)
+      self.out.push_int16_be(id)
+      self.value(kind)
+      self.sign("}")
+      more = self.sees(",")
+      if more {
+        self.at += 1
+      }
+    }
+    self.sign("}")
+    self.out.push(0)
+    self.depth -= 1
+  }
+
+  private var fn list(self) -> ! {
+    self.deeper()
+    self.sign("[")
+    let of = self.kind()
+    self.sign(",")
+    let n = self.count(1)
+    self.out.push(of)
+    self.out.push_int32_be(n)
+    for _ in 0..n {
+      self.sign(",")
+      self.value(of)
+    }
+    self.sign("]")
+    self.depth -= 1
+  }
+
+  private var fn map(self) -> ! {
+    self.deeper()
+    self.sign("[")
+    let from = self.kind()
+    self.sign(",")
+    let to = self.kind()
+    self.sign(",")
+    let n = self.count(3)
+    self.out.push(from)
+    self.out.push(to)
+    self.out.push_int32_be(n)
+    self.sign(",")
+    self.sign("\{")
+    for i in 0..n {
+      if i > 0 {
+        self.sign(",")
+      }
+      self.value(from)
+      self.sign(":")
+      self.value(to)
+    }
+    self.sign("}")
+    self.sign("]")
+    self.depth -= 1
+  }
+
+  // How many values there are: each takes `least` bytes, a comma included.
+  private var fn count(self, least: Int) -> Int! {
+    let n = self.whole("a count")
+    if n < 0 or n > (self.data.len() - self.at) / (least + 1) {
+      return self.wrong("a list, set or map of {n} values in the {self.data.len() - self.at} bytes that are left")
+    }
+    n
+  }
+
+  private var fn kind(self) -> Int! {
+    let name = self.text()
+    for i, known in NAMES {
+      if known == name and name != "" {
+        return i
+      }
+    }
+    self.wrong("a value of a kind that Thrift doesn't have")
+  }
+
+  // ------------------------------------------------------------ JSON itself
+
+  private var fn spaces(self) {
+    while self.at < self.data.len() {
+      let b = self.data.byte(self.at)
+      if b != 32 and b != 10 and b != 13 and b != 9 {
+        break
+      }
+      self.at += 1
+    }
+  }
+
+  private var fn sees(self, sign: String) -> Bool {
+    self.spaces()
+    self.at < self.data.len() and self.data.byte(self.at) == sign.byte(0)
+  }
+
+  var fn sign(self, sign: String) -> ! {
+    let there = self.sees(sign)
+    if not there {
+      return self.wrong("JSON without the {sign} that belongs here")
+    }
+    self.at += 1
+  }
+
+  var fn end(self) -> ! {
+    self.spaces()
+    if self.at < self.data.len() {
+      return self.wrong("more after the end of the JSON")
+    }
+  }
+
+  private var fn within(self, low: Int, high: Int, what: String) -> Int! {
+    let n = self.whole(what)
+    if n < low or n > high {
+      return self.wrong("{n} in {what}")
+    }
+    n
+  }
+
+  // A number, which stands in quotes when it's a key.
+  private var fn bare(self) -> String {
+    let quoted = self.sees("\"")
+    if quoted {
+      self.at += 1
+    }
+    let start = self.at
+    while self.at < self.data.len() and self.at - start < 40 {
+      let b = self.data.byte(self.at)
+      let letter = b >= 97 and b <= 122 or b >= 65 and b <= 90
+      if not letter and not (b >= 48 and b <= 57) and b != 43 and b != 45 and b != 46 {
+        break
+      }
+      self.at += 1
+    }
+    let text = self.data.slice(start, self.at).to_string_lossy()
+    if quoted {
+      let closed = self.at < self.data.len() and self.data.byte(self.at) == 34
+      self.at += 1
+      return if closed { text } else { "" }
+    }
+    text
+  }
+
+  var fn whole(self, what: String) -> Int! {
+    let text = self.bare()
+    match text.to_int() {
+      some(n) -> n
+      none -> return self.wrong("something else where {what} belongs")
+    }
+  }
+
+  private var fn real(self) -> Float! {
+    let text = self.bare()
+    match text {
+      "NaN" -> return math.float_from_bits(9221120237041090560)
+      "Infinity" -> return math.float_from_bits(9218868437227405312)
+      "-Infinity" -> return math.float_from_bits(-4503599627370496)
+      _ -> {}
+    }
+    let starts = text.len() > 0 and (text.byte(0) == 45 or text.byte(0) < 58)
+    match (if starts { text } else { "" }).to_float() {
+      some(x) -> x
+      none -> return self.wrong("something else where a double belongs")
+    }
+  }
+
+  var fn text(self) -> String! {
+    self.sign("\"")
+    let start = self.at
+    var escaped = false
+    while self.at < self.data.len() {
+      let b = self.data.byte(self.at)
+      if b == 34 {
+        break
+      }
+      if b < 32 {
+        return self.wrong("a control character in a JSON text")
+      }
+      if b == 92 {
+        escaped = true
+        self.at += 1
+      }
+      self.at += 1
+    }
+    if self.at >= self.data.len() {
+      return self.wrong("a JSON text without an end")
+    }
+    self.at += 1
+    let inside = self.data.slice(start, self.at - 1).to_string()
+    match inside {
+      some(s) -> {
+        if not escaped {
+          return s
+        }
+        let whole: String? = json.decode("\"{s}\"")
+        match whole {
+          some(t) -> t
+          none -> return self.wrong("a JSON text with an escape that isn't one")
+        }
+      }
+      none -> return self.wrong("a JSON text that isn't UTF-8")
+    }
+  }
+
+  private var fn deeper(self) -> ! {
+    self.depth += 1
+    if self.depth > self.limits.max_depth {
+      return beyond("values too deep inside each other", "max_depth", self.limits.max_depth)
+    }
+  }
+
+  private fn wrong(self, what: String) -> Error {
+    broken("{what}, at byte {self.at}")
+  }
+}

@@ -1,0 +1,548 @@
+/*
+  Reads values that somebody else wrote. The generated code calls it: a
+  struct is `open`, each `field` until STOP, and `close`.
+
+  Nothing in the bytes is believed: a size is compared with what is there
+  before any memory is taken, and what the values take is counted as they
+  are made (wire/limits.bx).
+
+  Thrift's JSON becomes the binary form first, in wire/json_reading.bx.
+*/
+
+import base64
+import math
+import wire.json_reading.{from_json}
+import wire.kinds.{FROM_COMPACT, Protocol, SMALLEST, known, title}
+import wire.limits.{Limits, beyond, broken, check_limits}
+import wire.uuids.{uuid_text}
+
+type Reader {
+  private data: Bytes
+  private end: Int
+  private limits: Limits
+  private at: Int = 0
+  private compact: Bool = false
+  // JSON: binary values came as base64, in text.
+  private text: Bool = false
+  // The number of the struct's last field, for the compact protocol.
+  private last: Int = 0
+  // A true or false that came with its field.
+  private flag: Bool = false
+  // The kinds in the list or the map that began last.
+  private first: Int = 0
+  private second: Int = 0
+  private depth: Int = 0
+  private memory: Int = 0
+
+  // ------------------------------------------------------------ structs
+
+  /*
+    A struct begins: it takes `size` bytes of memory. The answer goes back
+    to `close`.
+  */
+  var fn open(self, size: Int) -> Int! {
+    self.deeper()
+    self.take(size)
+    let before = self.last
+    self.last = 0
+    before
+  }
+
+  var fn close(self, before: Int) {
+    self.depth -= 1
+    self.last = before
+  }
+
+  /*
+    The next field: its number * 32 + its kind, or 0 at the struct's end.
+    One number for both, so that a field of another kind than expected is
+    simply another field, to be skipped.
+  */
+  var fn field(self) -> Int! {
+    self.need(1)
+    let b = self.data.byte(self.at)
+    self.at += 1
+    if b == 0 {
+      return 0
+    }
+    if self.compact {
+      return self.short_field(b)
+    }
+    if not known(b) {
+      return self.wrong("a field of {title(b)}")
+    }
+    self.need(2)
+    self.at += 2
+    self.data.int16_be(self.at - 2) << 5 | b
+  }
+
+  private var fn short_field(self, b: Int) -> Int! {
+    let kind = FROM_COMPACT[b & 15]
+    if kind < 2 {
+      return self.wrong("a field of kind {b & 15}, which the compact protocol doesn't have")
+    }
+    if kind == 2 {
+      self.flag = b & 15 == 1
+    }
+    if b > 15 {
+      self.last += b >> 4
+    } else {
+      self.last = self.signed()
+    }
+    if self.last < -32768 or self.last > 32767 {
+      return self.wrong("a field with the number {self.last}")
+    }
+    self.last << 5 | kind
+  }
+
+  /*
+    Notes that a field came: `seen` has a bit for each of the struct's
+    fields. A second time is refused: two programs that each took another
+    one of the two would read different things from the same bytes.
+  */
+  fn once(self, seen: Int, bit: Int) -> Int! {
+    if seen & bit != 0 {
+      return self.wrong("a field that comes twice in its struct")
+    }
+    seen | bit
+  }
+
+  // ------------------------------------------------------------ values
+
+  // A field's true or false.
+  var fn bool(self) -> Bool! {
+    if self.compact {
+      return self.flag
+    }
+    self.bool_item()
+  }
+
+  // The same in a list, a set or a map.
+  var fn bool_item(self) -> Bool! {
+    self.need(1)
+    self.at += 1
+    let b = self.data.byte(self.at - 1)
+    if b > 1 and not (self.compact and b == 2) {
+      return self.wrong("a bool that is {b}")
+    }
+    b == 1
+  }
+
+  var fn i8(self) -> Int! {
+    self.need(1)
+    self.at += 1
+    let b = self.data.byte(self.at - 1)
+    if b > 127 { b - 256 } else { b }
+  }
+
+  var fn i16(self) -> Int! {
+    if self.compact {
+      let n = self.signed()
+      if n < -32768 or n > 32767 {
+        return self.wrong("{n} in an i16")
+      }
+      return n
+    }
+    self.need(2)
+    self.at += 2
+    self.data.int16_be(self.at - 2)
+  }
+
+  var fn i32(self) -> Int! {
+    if self.compact {
+      let n = self.signed()
+      if n < -2147483648 or n > 2147483647 {
+        return self.wrong("{n} in an i32")
+      }
+      return n
+    }
+    self.need(4)
+    self.at += 4
+    self.data.int32_be(self.at - 4)
+  }
+
+  var fn i64(self) -> Int! {
+    if self.compact {
+      return self.signed()
+    }
+    self.need(8)
+    self.at += 8
+    self.data.int64_be(self.at - 8)
+  }
+
+  var fn double(self) -> Float! {
+    self.need(8)
+    self.at += 8
+    let at = self.at - 8
+    math.float_from_bits(if self.compact { self.data.int64_le(at) } else { self.data.int64_be(at) })
+  }
+
+  var fn string(self) -> String! {
+    let n = self.size()
+    self.take(n + 32)
+    self.at += n
+    match self.data.slice(self.at - n, self.at).to_string() {
+      some(s) -> s
+      none -> return self.wrong("a string that isn't UTF-8 (a field for any bytes is `binary` in the .thrift file)")
+    }
+  }
+
+  var fn binary(self) -> Bytes! {
+    let n = self.size()
+    self.take(n + 32)
+    self.at += n
+    let got = self.data.slice(self.at - n, self.at)
+    if not self.text {
+      return got
+    }
+    // C++ writes base64 without the = at its end.
+    var written = got.to_string() ?? "?"
+    while written.len() % 4 != 0 {
+      written += "="
+    }
+    match base64.decode(written) {
+      some(b) -> b
+      none -> return self.wrong("a binary value that isn't base64")
+    }
+  }
+
+  var fn uuid(self) -> String! {
+    self.need(16)
+    self.take(68)
+    self.at += 16
+    uuid_text(self.data, self.at - 16)
+  }
+
+  // ------------------------------------------------------------ containers
+
+  // A list's or a set's beginning: how many values of `kind` it has.
+  var fn list(self, kind: Int) -> Int! {
+    let n = self.list_head()
+    if n != 0 and self.second != kind {
+      return self.wrong("a list of {title(self.second)} where {title(kind)} is expected")
+    }
+    self.room_for(n, self.smallest(kind), 8)
+    n
+  }
+
+  // A map's beginning: how many pairs of these kinds it has.
+  var fn map(self, key: Int, value: Int) -> Int! {
+    let n = self.map_head()
+    if n != 0 and (self.first != key or self.second != value) {
+      return self.wrong("a map from {title(self.first)} to {title(self.second)} where one from {title(key)} to {title(value)} is expected")
+    }
+    self.room_for(n, self.smallest(key) + self.smallest(value), 48)
+    n
+  }
+
+  private var fn list_head(self) -> Int! {
+    self.need(1)
+    let b = self.data.byte(self.at)
+    self.at += 1
+    if not self.compact {
+      self.second = b
+      return self.i32()
+    }
+    self.second = FROM_COMPACT[b & 15]
+    if b < 240 {
+      return b >> 4
+    }
+    self.varint()
+  }
+
+  private var fn map_head(self) -> Int! {
+    if not self.compact {
+      self.need(2)
+      self.first = self.data.byte(self.at)
+      self.second = self.data.byte(self.at + 1)
+      self.at += 2
+      return self.i32()
+    }
+    let n = self.varint()
+    if n != 0 {
+      self.need(1)
+      let b = self.data.byte(self.at)
+      self.at += 1
+      self.first = FROM_COMPACT[b >> 4]
+      self.second = FROM_COMPACT[b & 15]
+    }
+    n
+  }
+
+  // Where the reading is: with it, `since` gives one value's bytes.
+  fn position(self) -> Int {
+    self.at
+  }
+
+  // What was read from `start` on, as text to compare: how a set finds a
+  // value that came before.
+  fn since(self, start: Int) -> String {
+    self.data.slice(start, self.at).hex()
+  }
+
+  // ------------------------------------------------------------ what isn't known
+
+  // Passes over a field that the program doesn't know, or of another kind.
+  var fn skip(self, field: Int) -> ! {
+    let kind = field & 31
+    if kind == 2 and self.compact {
+      return
+    }
+    self.skip_value(kind)
+  }
+
+  private var fn skip_value(self, kind: Int) -> ! {
+    match kind {
+      2, 3 -> self.pass(1)
+      4 -> self.pass(8)
+      6, 8, 10 -> {
+        if self.compact {
+          let _ = self.varint()
+        } else {
+          self.pass(SMALLEST[kind])
+        }
+      }
+      11 -> {
+        let n = self.size()
+        self.at += n
+      }
+      12 -> {
+        let before = self.open(0)
+        while true {
+          let f = self.field()
+          if f == 0 {
+            break
+          }
+          self.skip(f)
+        }
+        self.close(before)
+      }
+      13 -> self.skip_map()
+      14, 15 -> self.skip_list()
+      _ -> self.pass(16)
+    }
+  }
+
+  private var fn skip_list(self) -> ! {
+    let n = self.list_head()
+    let of = self.second
+    if n != 0 and not known(of) {
+      return self.wrong("a list of {title(of)}")
+    }
+    self.room_for(n, self.smallest(of), 0)
+    self.deeper()
+    for _ in 0..n {
+      self.skip_value(of)
+    }
+    self.depth -= 1
+  }
+
+  private var fn skip_map(self) -> ! {
+    let n = self.map_head()
+    let from = self.first
+    let to = self.second
+    if n != 0 and (not known(from) or not known(to)) {
+      return self.wrong("a map from {title(from)} to {title(to)}")
+    }
+    self.room_for(n, self.smallest(from) + self.smallest(to), 0)
+    self.deeper()
+    for _ in 0..n {
+      self.skip_value(from)
+      self.skip_value(to)
+    }
+    self.depth -= 1
+  }
+
+  // ------------------------------------------------------------ the end
+
+  // Fails when there is more after what was read.
+  fn finish(self) -> ! {
+    if self.at < self.end {
+      return self.wrong("{self.end - self.at} bytes more than the message has")
+    }
+  }
+
+  // A required field that didn't come.
+  fn missing(self, owner: String, field: String) -> Error {
+    Invalid("thrift: {owner} has no {field}, which is required", {field: "is required"})
+  }
+
+  // What was read can't be right.
+  fn wrong(self, what: String) -> Error {
+    broken("{what}, at byte {self.at}")
+  }
+
+  // ------------------------------------------------------------ inner steps
+
+  private fn need(self, n: Int) -> ! {
+    if n > self.end - self.at {
+      return broken("the message is cut short, at byte {self.end}")
+    }
+  }
+
+  private var fn pass(self, n: Int) -> ! {
+    self.need(n)
+    self.at += n
+  }
+
+  private var fn take(self, bytes: Int) -> ! {
+    self.memory += bytes
+    if self.memory > self.limits.max_memory {
+      return beyond("a message that would take too much memory", "max_memory", self.limits.max_memory)
+    }
+  }
+
+  private var fn deeper(self) -> ! {
+    self.depth += 1
+    if self.depth > self.limits.max_depth {
+      return beyond("values too deep inside each other", "max_depth", self.limits.max_depth)
+    }
+  }
+
+  // Whether `n` values can be there at all, `least` bytes each.
+  private var fn room_for(self, n: Int, least: Int, each: Int) -> ! {
+    let left = self.end - self.at
+    if n < 0 or n > left or n * least > left {
+      return self.wrong("a list, set or map of {n} values in the {left} bytes that are left")
+    }
+    self.take(n * each)
+  }
+
+  // The fewest bytes that a value takes (none, for a kind that isn't one).
+  private fn smallest(self, kind: Int) -> Int {
+    if not known(kind) {
+      return 0
+    }
+    if self.compact and kind != 4 and kind != 16 { 1 } else { SMALLEST[kind] }
+  }
+
+  // A text's or a binary value's length, which must be there.
+  private var fn size(self) -> Int! {
+    var n = 0
+    if self.compact {
+      n = self.varint()
+    } else {
+      n = self.i32()
+    }
+    if n < 0 or n > self.end - self.at {
+      return self.wrong("a value of {n} bytes where {self.end - self.at} are left")
+    }
+    n
+  }
+
+  private var fn signed(self) -> Int! {
+    let n = self.varint()
+    ((n >> 1) & 9223372036854775807) ^ -(n & 1)
+  }
+
+  private var fn varint(self) -> Int! {
+    self.need(1)
+    let first = self.data.byte(self.at)
+    self.at += 1
+    if first < 128 {
+      return first
+    }
+    var n = first & 127
+    var shift = 7
+    while true {
+      self.need(1)
+      let b = self.data.byte(self.at)
+      self.at += 1
+      n = n | (b & 127) << shift
+      if shift == 63 and b > 1 {
+        return self.wrong("a number longer than 64 bits")
+      }
+      if b < 128 {
+        return n
+      }
+      shift += 7
+    }
+  }
+
+  // ------------------------------------------------------------ messages
+
+  // A call's or an answer's beginning. Its struct comes after it.
+  var fn envelope(self) -> Envelope! {
+    self.need(4)
+    if self.compact {
+      let version = self.data.byte(self.at + 1)
+      if self.data.byte(self.at) != 130 or version & 31 != 1 {
+        return self.wrong("a message that isn't in the compact protocol, version 1")
+      }
+      self.at += 2
+      let sequence = self.varint()
+      let name = self.name()
+      return Envelope(name, version >> 5, if sequence > 2147483647 { sequence - 4294967296 } else { sequence })
+    }
+
+    let first = self.data.int32_be(self.at)
+    if first >= 0 {
+      // Without a version: the name comes first, and then the sort.
+      let name = self.name()
+      let sort = self.i8()
+      let sequence = self.i32()
+      return Envelope(name, sort, sequence, old: true)
+    }
+    if first >> 16 != -32767 {
+      return self.wrong("a message of another version of the binary protocol, or in another protocol")
+    }
+    self.at += 4
+    let name = self.name()
+    let sequence = self.i32()
+    Envelope(name, first & 255, sequence)
+  }
+
+  private var fn name(self) -> String! {
+    let name = self.string()
+    if name.len() > 1024 {
+      return self.wrong("a method's name of {name.len()} bytes")
+    }
+    name
+  }
+}
+
+// What stands before a message's struct. `sort`: 1 a call, 2 an answer,
+// 3 a failure, 4 a call without an answer.
+type Envelope {
+  name: String
+  sort: Int
+  sequence: Int
+  old: Bool = false
+}
+
+// Reads one struct, with the limits of thrift.Limits().
+fn reader(data: Bytes, protocol: Protocol) -> Reader! {
+  reader_with(data, protocol, Limits())
+}
+
+fn reader_with(data: Bytes, protocol: Protocol, limits: Limits) -> Reader! {
+  check_limits(limits)
+  match protocol {
+    Json -> {
+      let binary = from_json(data, limits)
+      Reader(data: binary, end: binary.len(), limits: limits, text: true)
+    }
+    SimpleJson -> Invalid("thrift: simple JSON is only for writing: it doesn't say what each value is. Read with \"json\"")
+    _ -> Reader(data: data, end: data.len(), limits: limits, compact: protocol == kinds.Compact)
+  }
+}
+
+// A message with its envelope, read as far as its struct.
+type Opened {
+  envelope: Envelope
+  reader: Reader
+}
+
+fn open_message(data: Bytes, protocol: Protocol, limits: Limits) -> Opened! {
+  if protocol == kinds.Json {
+    let m = json_reading.message_from_json(data, limits)
+    let r = Reader(data: m.data, end: m.data.len(), limits: limits, text: true)
+    return Opened(Envelope(m.name, m.sort, m.sequence), r)
+  }
+  var r = Reader(data: data, end: data.len(), limits: limits, compact: protocol == kinds.Compact)
+  let e = r.envelope()
+  if e.old and protocol != kinds.OldBinary {
+    return broken("a message without a version, as before 2008 (allow it with the protocol \"old binary\")")
+  }
+  Opened(e, r)
+}

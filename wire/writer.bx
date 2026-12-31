@@ -1,0 +1,292 @@
+/*
+  Writes values in the protocol that was asked for. The generated code
+  calls it: a struct is `open`, each field with its value, and `close`.
+
+  A value that doesn't fit (300 in an i8) doesn't stop the writing: the
+  first one is kept, and `done` fails with it.
+
+  Thrift's JSON is made from the binary form, by wire/json_writing.bx.
+*/
+
+import base64
+import math
+import wire.json_writing.{quote, to_json, to_simple_json}
+import wire.kinds.{BOOL, I16, I32, I8, NAMES, Protocol, TO_COMPACT}
+import wire.limits.{broken}
+import wire.uuids.{uuid_bytes}
+
+type Writer {
+  protocol: Protocol
+  private out: List[Byte] = []
+  private compact: Bool = false
+  // JSON: binary values are written as base64, in text.
+  private text: Bool = false
+  // Simple JSON: the fields' names, in the order they come.
+  private named: Bool = false
+  private names: List[String] = []
+  // The number of the struct's last field (the compact protocol writes
+  // how much each is above the one before).
+  private last: Int = 0
+  private name: String = ""
+  private bad: String = ""
+  // A JSON message's beginning.
+  private head: String = ""
+
+  // ------------------------------------------------------------ structs
+
+  var fn open(self) -> Int {
+    let before = self.last
+    self.last = 0
+    before
+  }
+
+  // The struct's end. `before` is what `open` gave.
+  var fn close(self, before: Int) {
+    self.out.push(0)
+    self.last = before
+  }
+
+  var fn field(self, kind: Int, id: Int, name: String) {
+    self.name = name
+    if self.compact {
+      self.short_field(TO_COMPACT[kind], id)
+      return
+    }
+    if self.named {
+      self.names.push(name)
+    }
+    self.out.push(kind)
+    self.out.push_int16_be(id)
+  }
+
+  // A field that is true or false: the compact protocol has no byte for it.
+  var fn bool_field(self, id: Int, name: String, value: Bool) {
+    if self.compact {
+      self.short_field(if value { 1 } else { 2 }, id)
+      return
+    }
+    self.field(BOOL, id, name)
+    self.out.push(if value { 1 } else { 0 })
+  }
+
+  private var fn short_field(self, code: Int, id: Int) {
+    let step = id - self.last
+    if step > 0 and step < 16 {
+      self.out.push(step << 4 | code)
+    } else {
+      self.out.push(code)
+      self.signed(id)
+    }
+    self.last = id
+  }
+
+  // ------------------------------------------------------------ values
+
+  var fn bool(self, value: Bool) {
+    self.out.push(if value {
+      1
+    } else if self.compact {
+      2
+    } else {
+      0
+    })
+  }
+
+  var fn i8(self, n: Int) {
+    if n < -128 or n > 127 {
+      self.too_large(n, I8)
+      return
+    }
+    self.out.push(n & 255)
+  }
+
+  var fn i16(self, n: Int) {
+    if n < -32768 or n > 32767 {
+      self.too_large(n, I16)
+      return
+    }
+    if self.compact {
+      self.signed(n)
+    } else {
+      self.out.push_int16_be(n)
+    }
+  }
+
+  var fn i32(self, n: Int) {
+    if n < -2147483648 or n > 2147483647 {
+      self.too_large(n, I32)
+      return
+    }
+    if self.compact {
+      self.signed(n)
+    } else {
+      self.out.push_int32_be(n)
+    }
+  }
+
+  var fn i64(self, n: Int) {
+    if self.compact {
+      self.signed(n)
+    } else {
+      self.out.push_int64_be(n)
+    }
+  }
+
+  var fn double(self, x: Float) {
+    if self.compact {
+      self.out.push_int64_le(math.float_bits(x))
+    } else {
+      self.out.push_int64_be(math.float_bits(x))
+    }
+  }
+
+  var fn string(self, text: String) {
+    self.size(text.len())
+    self.out.append(text.to_bytes())
+  }
+
+  var fn binary(self, data: Bytes) {
+    if self.text {
+      self.string(base64.encode(data))
+      return
+    }
+    self.size(data.len())
+    self.out.append(data)
+  }
+
+  // "" is the uuid of zeros.
+  var fn uuid(self, text: String) {
+    match uuid_bytes(text) {
+      some(b) -> self.out.append(b)
+      none -> {
+        if text == "" {
+          self.out.append(List.filled(16, 0))
+        } else {
+          self.refuse("{self.name}: \"{text}\" isn't a uuid (550e8400-e29b-41d4-a716-446655440000)")
+        }
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ containers
+
+  // A list's or a set's beginning: `count` values of `kind` come after it.
+  var fn list(self, kind: Int, count: Int) {
+    if not self.compact {
+      self.out.push(kind)
+      self.size(count)
+    } else if count < 15 {
+      self.out.push(count << 4 | TO_COMPACT[kind])
+    } else {
+      self.out.push(240 | TO_COMPACT[kind])
+      self.size(count)
+    }
+  }
+
+  // A map's beginning: `count` times a key and a value come after it.
+  var fn map(self, key: Int, value: Int, count: Int) {
+    if not self.compact {
+      self.out.push(key)
+      self.out.push(value)
+      self.size(count)
+      return
+    }
+    self.size(count)
+    if count > 0 {
+      self.out.push(TO_COMPACT[key] << 4 | TO_COMPACT[value])
+    }
+  }
+
+  // How much is written: with it, `since` gives one value's bytes.
+  fn len(self) -> Int {
+    self.out.len()
+  }
+
+  // What was written from `start` on, as text to compare: how a set finds
+  // a value that it holds twice.
+  fn since(self, start: Int) -> String {
+    self.out.slice(start, self.out.len()).to_bytes().hex()
+  }
+
+  // ------------------------------------------------------------ the end
+
+  // The first thing that was wrong is what `done` fails with.
+  var fn refuse(self, why: String) {
+    if self.bad == "" {
+      self.bad = why
+    }
+  }
+
+  // Everything written, or why it can't be.
+  fn done(self) -> Bytes! {
+    if self.bad != "" {
+      return broken(self.bad)
+    }
+    let data = self.out.to_bytes()
+    match self.protocol {
+      Json -> to_json(data, self.head)
+      SimpleJson -> to_simple_json(data, self.names)
+      _ -> data
+    }
+  }
+
+  private var fn too_large(self, n: Int, kind: Int) {
+    self.refuse("{self.name}: {n} doesn't fit in an {NAMES[kind]}")
+  }
+
+  private var fn size(self, n: Int) {
+    if self.compact {
+      self.varint(n)
+    } else {
+      self.out.push_int32_be(n)
+    }
+  }
+
+  // A number that may be below 0: 0, -1, 1, -2 become 0, 1, 2, 3.
+  private var fn signed(self, n: Int) {
+    self.varint((n << 1) ^ (n >> 63))
+  }
+
+  // Seven bits in each byte, the lowest first.
+  private var fn varint(self, n: Int) {
+    var left = n
+    while left < 0 or left > 127 {
+      self.out.push(left & 127 | 128)
+      left = (left >> 7) & 144115188075855871
+    }
+    self.out.push(left)
+  }
+
+  // ------------------------------------------------------------ messages
+
+  // A call's or an answer's beginning. Its struct comes after it.
+  var fn envelope(self, name: String, sort: Int, sequence: Int) {
+    match self.protocol {
+      Compact -> {
+        self.out.push(130)
+        self.out.push(sort << 5 | 1)
+        self.varint(sequence & 4294967295)
+        self.string(name)
+      }
+      Json -> self.head = "[1,{quote(name)},{sort},{sequence},"
+      OldBinary -> {
+        self.string(name)
+        self.out.push(sort)
+        self.out.push_int32_be(sequence)
+      }
+      _ -> {
+        self.out.push_int32_be(2147549184 | sort)
+        self.string(name)
+        self.out.push_int32_be(sequence)
+      }
+    }
+  }
+}
+
+fn writer(protocol: Protocol) -> Writer {
+  var w = Writer(protocol)
+  w.compact = protocol == kinds.Compact
+  w.text = protocol == kinds.Json or protocol == kinds.SimpleJson
+  w.named = protocol == kinds.SimpleJson
+  w
+}

@@ -1,0 +1,231 @@
+/*
+  The words of a .thrift file: names, numbers, texts and signs, each with
+  its line, and the comments that explain what comes after them.
+*/
+
+// What a word is.
+enum Sort {
+  Word           // a name or a keyword, dots included: shared.Money
+  Whole          // -12, 0x1F, true (1) and false (0)
+  Real           // 2.5, 1e9
+  Quoted         // "text" or 'text', its escapes undone
+  Sign           // one of : ; , { } ( ) = < > [ ] * &
+  End            // the end of the file
+}
+
+type Token {
+  sort: Sort
+  text: String
+  line: Int
+  number: Int = 0
+  real: Float = 0.0
+  // The /** ... */ comment just before it.
+  doc: String = ""
+}
+
+let SIGNS = ":;,\{}()=<>[]*&"
+
+// Every word of the file, then an End.
+fn tokens(source: String, path: String) -> List[Token]! {
+  var out: List[Token] = []
+  var doc = ""
+  var line = 1
+  var at = 0
+  let size = source.len()
+
+  while at < size {
+    let c = source.byte(at)
+
+    // Spaces and new lines.
+    if c == 10 {
+      line += 1
+      at += 1
+      continue
+    }
+    if c == 32 or c == 9 or c == 13 {
+      at += 1
+      continue
+    }
+
+    // Comments: # and // to the end of the line, /* ... */ over several.
+    if c == 35 or source.slice(at, at + 2) == "//" {
+      at = source.find("\n", at) ?? size
+      continue
+    }
+    if source.slice(at, at + 2) == "/*" {
+      let end = match source.find("*/", at + 2) {
+        some(n) -> n
+        none -> return Invalid("{path}:{line}: the comment that begins here has no end (*/)")
+      }
+      let inside = source.slice(at + 2, end)
+      if inside.starts_with("*") {
+        doc = plain_doc(inside.slice(1, inside.len()))
+      }
+      line += inside.split("\n").len() - 1
+      at = end + 2
+      continue
+    }
+
+    var token = Token(Sign, source.slice(at, at + 1), line)
+    if is_letter(c) {
+      let end = end_of_word(source, at)
+      token = word(source.slice(at, end), line)
+      at = end
+    } else if c == 34 or c == 39 {
+      let got = quoted(source, at, path, line)
+      token = Token(Quoted, got.text, line)
+      at = got.end
+    } else if SIGNS.contains(token.text) {
+      at += 1
+    } else {
+      let end = end_of_number(source, at)
+      token = number(source.slice(at, end), path, line)
+      at = end
+    }
+    token.doc = doc
+    doc = ""
+    out.push(token)
+  }
+  out.push(Token(End, "the end of the file", line))
+  out
+}
+
+private fn is_letter(c: Int) -> Bool {
+  c >= 97 and c <= 122 or c >= 65 and c <= 90 or c == 95
+}
+
+private fn is_digit(c: Int) -> Bool {
+  c >= 48 and c <= 57
+}
+
+// A name goes on with letters, digits, _ and dots with a letter after them.
+private fn end_of_word(source: String, start: Int) -> Int {
+  var at = start
+  while at < source.len() {
+    let c = source.byte(at)
+    let dot = c == 46 and at + 1 < source.len() and (is_letter(source.byte(at + 1)) or is_digit(source.byte(at + 1)))
+    if not is_letter(c) and not is_digit(c) and not dot {
+      break
+    }
+    at += 1
+  }
+  at
+}
+
+private fn word(text: String, line: Int) -> Token {
+  match text {
+    "true" -> Token(Whole, text, line, number: 1)
+    "false" -> Token(Whole, text, line)
+    _ -> Token(Word, text, line)
+  }
+}
+
+private fn end_of_number(source: String, start: Int) -> Int {
+  var at = start
+  while at < source.len() {
+    let c = source.byte(at)
+    let exponent = at > start and (source.byte(at - 1) == 101 or source.byte(at - 1) == 69)
+    let sign = (c == 43 or c == 45) and (at == start or exponent)
+    if not is_letter(c) and not is_digit(c) and c != 46 and not sign {
+      break
+    }
+    at += 1
+  }
+  // A letter that starts no number is a word of its own in the message.
+  if at == start { start + 1 } else { at }
+}
+
+private fn number(text: String, path: String, line: Int) -> Token! {
+  let bare = if text.starts_with("+") or text.starts_with("-") { text.slice(1, text.len()) } else { text }
+  let below = text.starts_with("-")
+
+  if bare.starts_with("0x") {
+    return match from_hex(bare.slice(2, bare.len())) {
+      some(n) -> Token(Whole, text, line, number: if below { -n } else { n })
+      none -> Invalid("{path}:{line}: {text} isn't a number")
+    }
+  }
+
+  var digits = bare.len() > 0
+  for i in 0..bare.len() {
+    digits = digits and is_digit(bare.byte(i))
+  }
+  if digits {
+    return match "{below ? "-" : ""}{bare}".to_int() {
+      some(n) -> Token(Whole, text, line, number: n)
+      none -> Invalid("{path}:{line}: {text} doesn't fit in 64 bits")
+    }
+  }
+
+  let starts = bare.len() > 0 and (is_digit(bare.byte(0)) or bare.byte(0) == 46)
+  match (if starts { "{below ? "-" : ""}{bare.starts_with(".") ? "0" : ""}{bare}" } else { "" }).to_float() {
+    some(x) -> Token(Real, text, line, real: x)
+    none -> Invalid("{path}:{line}: {text} doesn't belong here")
+  }
+}
+
+private fn from_hex(digits: String) -> Int? {
+  if digits.len() == 0 or digits.len() > 16 {
+    return none
+  }
+  var n = 0
+  for i in 0..digits.len() {
+    match "0123456789abcdef".find(digits.lower().slice(i, i + 1)) {
+      some(d) -> n = n << 4 | d
+      none -> return none
+    }
+  }
+  if n < 0 { none } else { n }
+}
+
+// ---------------------------------------------------------------- texts
+
+private type Text {
+  text: String
+  end: Int
+}
+
+private fn quoted(source: String, start: Int, path: String, line: Int) -> Text! {
+  let mark = source.slice(start, start + 1)
+  var parts: List[String] = []
+  var at = start + 1
+
+  while true {
+    let next = source.find_any([mark, "\\", "\n"], at)
+    let end = next ?? source.len()
+    if end >= source.len() or source.byte(end) == 10 {
+      return Invalid("{path}:{line}: the text that begins here has no end ({mark})")
+    }
+    parts.push(source.slice(at, end))
+    if source.slice(end, end + 1) == mark {
+      return Text(parts.join(""), end + 1)
+    }
+    let c = source.slice(end + 1, end + 2)
+    match c {
+      "n" -> parts.push("\n")
+      "r" -> parts.push("\r")
+      "t" -> parts.push("\t")
+      "\"", "'", "\\" -> parts.push(c)
+      _ -> return Invalid("{path}:{line}: \\{c} isn't an escape of Thrift's: it has \\n, \\r, \\t, \\\", \\' and \\\\")
+    }
+    at = end + 2
+  }
+}
+
+// The text of a /** */ comment, without its stars.
+private fn plain_doc(inside: String) -> String {
+  var lines: List[String] = []
+  for raw in inside.split("\n") {
+    var line = raw.trim()
+    if line.starts_with("*") {
+      line = line.slice(1, line.len()).trim()
+    }
+    if line != "" or lines.len() > 0 {
+      lines.push(line)
+    }
+  }
+  while (lines.last() ?? "end") == "" {
+    let _ = lines.pop()
+  }
+  lines.join("\n")
+}

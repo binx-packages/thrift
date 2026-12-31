@@ -1,0 +1,383 @@
+/*
+  All the files that are needed together: those asked for and those they
+  include, with every name found and every type followed to what it is.
+*/
+
+import idl.model.{ConstDef, EnumDef, Idl, MethodDef, ServiceDef, StructDef, TypeRef}
+import idl.reading.{read_file}
+import making.names.{Taken, camel, case_name, constant_name, snake, type_name}
+
+// A type once its name is found and its typedefs are followed.
+enum Shape {
+  BaseShape(kind: Int, name: String)        // the number in wire/kinds.bx, and i32, binary, ...
+  EnumShape(file: Int, at: Int)
+  StructShape(file: Int, at: Int)
+  ListShape(item: Shape)
+  SetShape(item: Shape)
+  MapShape(key: Shape, value: Shape)
+}
+
+let KINDS = {
+  "bool": 2,
+  "i8": 3,
+  "double": 4,
+  "i16": 6,
+  "i32": 8,
+  "i64": 10,
+  "string": 11,
+  "binary": 11,
+  "uuid": 16,
+}
+
+type Names {
+  // The .thrift file's name for something -> BinX's.
+  types: Map[String, String] = {}
+  // "Status.PAID" -> StatusPaid, and a union's fields alike.
+  cases: Map[String, String] = {}
+  constants: Map[String, String] = {}
+  // What the functions for a type are called after: order_line.
+  stems: Map[String, String] = {}
+}
+
+type Program {
+  files: List[Idl] = []
+  // The module that each file becomes: shop_thrift.
+  modules: List[String] = []
+  names: List[Names] = []
+  // Where a path's file is; -1 while it's being read.
+  places: Map[String, Int] = {}
+
+  // ------------------------------------------------------------ finding names
+
+  // The file that `name` belongs to, and its name there: shared.Money.
+  fn home(self, file: Int, name: String, line: Int) -> Home! {
+    let idl = self.files[file]
+    match name.find_last(".") {
+      none -> Home(file, name)
+      some(dot) -> {
+        for i in idl.includes {
+          if i.prefix == name.slice(0, dot) {
+            return Home(self.places[i.found] ?? 0, name.slice(dot + 1, name.len()))
+          }
+        }
+        Invalid("{idl.path}:{line}: {name} isn't known: no file is included as {name.slice(0, dot)}")
+      }
+    }
+  }
+
+  // A type, whatever names lead to it.
+  fn shape(self, file: Int, kind: TypeRef) -> Shape! {
+    self.follow(file, kind, 0)
+  }
+
+  private fn follow(self, file: Int, kind: TypeRef, steps: Int) -> Shape! {
+    match kind {
+      Plain(name) -> BaseShape(KINDS[name] ?? 0, name)
+      ListOf(item) -> ListShape(self.follow(file, item, steps)?)
+      SetOf(item) -> SetShape(self.follow(file, item, steps)?)
+      MapOf(key, value) -> MapShape(self.follow(file, key, steps)?, self.follow(file, value, steps)?)
+      Named(name, line) -> {
+        let home = self.home(file, name, line)
+        let there = self.files[home.file]
+        if steps > 100 {
+          return Invalid("{self.files[file].path}:{line}: {name} is a typedef of itself")
+        }
+        for t in there.typedefs {
+          if t.name == home.name {
+            return self.follow(home.file, t.target, steps + 1)
+          }
+        }
+        for i, e in there.enums {
+          if e.name == home.name {
+            return EnumShape(home.file, i)
+          }
+        }
+        for i, s in there.structs {
+          if s.name == home.name {
+            return StructShape(home.file, i)
+          }
+        }
+        Invalid("{self.files[file].path}:{line}: there is no type called {name}")
+      }
+    }
+  }
+
+  fn service(self, file: Int, name: String, line: Int) -> ServicePlace! {
+    let home = self.home(file, name, line)
+    for i, s in self.files[home.file].services {
+      if s.name == home.name {
+        return ServicePlace(home.file, i)
+      }
+    }
+    Invalid("{self.files[file].path}:{line}: there is no service called {name}")
+  }
+
+  fn constant(self, file: Int, name: String) -> ConstDef? {
+    for c in self.files[file].constants {
+      if c.name == name {
+        return c
+      }
+    }
+    none
+  }
+
+  fn struct_of(self, file: Int, at: Int) -> StructDef {
+    self.files[file].structs[at]
+  }
+
+  fn enum_of(self, file: Int, at: Int) -> EnumDef {
+    self.files[file].enums[at]
+  }
+
+  // A service's own methods and those it extends, each with its file and
+  // the service that declares it.
+  fn methods(self, file: Int, at: Int) -> List[MethodPlace]! {
+    var out: List[MethodPlace] = []
+    var home = ServicePlace(file, at)
+    var seen: List[String] = []
+    while true {
+      let s = self.files[home.file].services[home.at]
+      let key = "{home.file}.{s.name}"
+      if seen.contains(key) {
+        return Invalid("{self.files[home.file].path}:{s.line}: {s.name} extends itself")
+      }
+      seen.push(key)
+      for i, m in s.methods {
+        for other in out {
+          if other.method.name == m.name {
+            return Invalid("{self.files[file].path}: {m.name} is in {s.name} and in {other.service.name}, which extends it")
+          }
+        }
+        out.push(MethodPlace(home.file, s, m, i))
+      }
+      if s.parent == "" {
+        break
+      }
+      home = self.service(home.file, s.parent, s.line)
+    }
+    out
+  }
+
+  // ------------------------------------------------------------ reading files
+
+  /*
+    Reads a file and those it includes, each once. `from` is the folder of
+    the file that includes it.
+  */
+  var fn load(self, path: String, from: Asker, read: fn(String) -> String!) -> String! {
+    var tried: List[String] = []
+    var bases = [from.folder]
+    for f in from.folders {
+      bases.push(f)
+    }
+    for base in bases {
+      let place = tidy(path.starts_with("/") or base == "" ? path : "{base}/{path}")
+      if tried.contains(place) {
+        continue
+      }
+      tried.push(place)
+      match self.places[place] {
+        some(at) -> {
+          if at < 0 {
+            return Invalid("{from.who}: {place} includes itself, by way of others or not")
+          }
+          return place
+        }
+        none -> {}
+      }
+      let source = read(place) catch NotFound {
+        continue
+      }
+      self.places[place] = -1
+      var idl = read_file(place, source)
+      let folder = place.slice(0, place.find_last("/") ?? 0)
+      for i, one in idl.includes {
+        let found = self.load(one.path, Asker(folder, from.folders, "{place}:{one.line}"), read)
+        idl.includes[i].found = found
+      }
+      self.files.push(idl)
+      self.places[place] = self.files.len() - 1
+      return place
+    }
+    Invalid("{from.who}: there is no file {path} (looked for {tried.join(", ")})")
+  }
+}
+
+private type Asker {
+  folder: String
+  folders: List[String]
+  who: String
+}
+
+type Home {
+  file: Int
+  name: String
+}
+
+type ServicePlace {
+  file: Int
+  at: Int
+}
+
+type MethodPlace {
+  file: Int
+  service: ServiceDef
+  method: MethodDef
+  at: Int
+}
+
+// shop/../shared.thrift -> shared.thrift
+private fn tidy(path: String) -> String {
+  var out: List[String] = []
+  for i, part in path.split("/") {
+    if part == "." or part == "" and i > 0 {
+      continue
+    }
+    if part == ".." and (out.last() ?? "..") != ".." and (out.last() ?? "") != "" {
+      let _ = out.pop()
+    } else {
+      out.push(part)
+    }
+  }
+  out.join("/")
+}
+
+// Reads `paths` and what they include, and names everything in them.
+fn load_all(paths: List[String], folders: List[String], read: fn(String) -> String!) -> Program! {
+  var p = Program()
+  for path in paths {
+    let _ = p.load(path, Asker("", folders, "thrift"), read)
+  }
+
+  for idl in p.files {
+    let module = module_of(idl)
+    match p.modules.find(module) {
+      some(other) -> {
+        return Invalid("{idl.path} and {p.files[other].path} would both become {module}.bx: write `namespace binx another_name` at the top of one")
+      }
+      none -> p.modules.push(module)
+    }
+    p.names.push(names_of(idl)?)
+  }
+  p
+}
+
+// shop.thrift -> shop_thrift; with `namespace binx shop.orders`, shop_orders.
+private fn module_of(idl: Idl) -> String {
+  let file = idl.path.slice((idl.path.find_last("/") ?? -1) + 1, idl.path.len())
+  let plain = file.slice(0, file.find_last(".") ?? file.len())
+  let wanted = idl.namespaces["binx"] ?? "{plain}_thrift"
+  var out = ""
+  for i in 0..wanted.len() {
+    let c = wanted.byte(i)
+    let good = c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122
+    out += good ? wanted.slice(i, i + 1) : "_"
+  }
+  let name = snake(out)
+  if name.byte(0) < 58 { "t{name}" } else { name }
+}
+
+private fn names_of(idl: Idl) -> Names! {
+  var out = Names()
+  var written: Map[String, Int] = {}
+
+  // A name can be there only once, whatever it names.
+  var lines: List[Home] = []
+  for t in idl.typedefs {
+    lines.push(Home(t.line, t.name))
+  }
+  for e in idl.enums {
+    lines.push(Home(e.line, e.name))
+  }
+  for s in idl.structs {
+    lines.push(Home(s.line, s.name))
+  }
+  for s in idl.services {
+    lines.push(Home(s.line, s.name))
+  }
+  for l in lines {
+    match written[l.name] {
+      some(first) -> return Invalid("{idl.path}:{l.file}: {l.name} is already the name of something, at line {first}")
+      none -> written[l.name] = l.file
+    }
+  }
+  for c in idl.constants {
+    if out.constants.has(c.name) {
+      return Invalid("{idl.path}:{c.line}: there are two constants called {c.name}")
+    }
+    out.constants[c.name] = c.name
+  }
+
+  // The types first, so that a case never takes a type's name.
+  var n = Naming(out)
+  for e in idl.enums {
+    n.type(e.name, type_name(e.name))
+    n.stem(e.name, snake(e.name))
+  }
+  for s in idl.structs {
+    n.type(s.name, type_name(s.name))
+    n.stem(s.name, snake(s.name))
+  }
+  for s in idl.services {
+    let name = camel(s.name)
+    n.stem(s.name, snake(s.name))
+    for end in ["Client", "Server"] {
+      n.type("{s.name} {end}", "{name}{end}")
+    }
+    for m in s.methods {
+      for end in ["Args", "Result"] {
+        n.type("{s.name} {m.name} {end}", "{name}{camel(m.name)}{end}")
+      }
+      n.stem("{s.name} {m.name}", "{snake(s.name)}_{snake(m.name)}")
+    }
+  }
+
+  // "Status." is the case for a value that the program doesn't know.
+  for e in idl.enums {
+    let owner = n.out.types[e.name] ?? ""
+    for v in e.values {
+      n.case("{e.name}.{v.name}", case_name(owner, v.name))
+    }
+    n.case("{e.name}.", "{owner}Unlisted")
+  }
+  for s in idl.structs {
+    if s.family == model.Union {
+      let owner = n.out.types[s.name] ?? ""
+      for f in s.fields {
+        n.case("{s.name}.{f.name}", case_name(owner, f.name))
+      }
+      n.case("{s.name}.", "{owner}Unlisted")
+    }
+  }
+  for c in idl.constants {
+    n.constant(c.name, constant_name(c.name))
+  }
+  n.out
+}
+
+// Gives each thing a name that nothing else in the file has.
+private type Naming {
+  out: Names
+  taken: Taken = Taken()
+  stems: Taken = Taken()
+
+  var fn type(self, key: String, wanted: String) {
+    let name = self.taken.new(wanted)
+    self.out.types[key] = name
+  }
+
+  var fn stem(self, key: String, wanted: String) {
+    let name = self.stems.new(wanted)
+    self.out.stems[key] = name
+  }
+
+  var fn case(self, key: String, wanted: String) {
+    let name = self.taken.new(wanted)
+    self.out.cases[key] = name
+  }
+
+  var fn constant(self, key: String, wanted: String) {
+    let name = self.taken.new(wanted)
+    self.out.constants[key] = name
+  }
+}

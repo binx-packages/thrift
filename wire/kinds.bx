@@ -1,0 +1,54 @@
+/*
+  How each kind of value is numbered on the wire, in the binary protocol
+  and in the compact one, and what JSON calls it.
+*/
+
+// The binary protocol's numbers, which the generated code uses too.
+let STOP = 0
+let BOOL = 2
+let I8 = 3
+let DOUBLE = 4
+let I16 = 6
+let I32 = 8
+let I64 = 10
+let STRING = 11                            // text and binary
+let STRUCT = 12
+let MAP = 13
+let SET = 14
+let LIST = 15
+let UUID = 16
+
+/*
+  How a message, or a struct on its own, is written. Both sides must use
+  the same one; a server of this package sees by itself which one a client
+  speaks.
+*/
+enum Protocol {
+  Binary = "binary"                       // the first one, which every library has
+  Compact = "compact"                     // smaller: short numbers take one byte
+  Json = "json"                           // Thrift's JSON, which its libraries read back
+  SimpleJson = "simple json"              // plain JSON with the fields' names, only for writing
+  OldBinary = "old binary"                // binary messages without a version, from before 2008
+}
+
+// The compact protocol's number (0 to 15) -> the binary one. 1: none.
+let FROM_COMPACT = [0, 2, 2, 3, 6, 8, 10, 4, 11, 15, 14, 13, 12, 16, 1, 1]
+
+// The binary protocol's number (0 to 16) -> the compact one. 0: none.
+let TO_COMPACT = [0, 0, 1, 3, 7, 0, 4, 0, 5, 0, 6, 8, 12, 11, 10, 9, 13]
+
+// The names in JSON, by the binary protocol's number.
+let NAMES = ["", "", "tf", "i8", "dbl", "", "i16", "", "i32", "", "i64", "str", "rec", "map", "set", "lst", "uid"]
+
+// The fewest bytes that a value takes in the binary protocol.
+let SMALLEST = [0, 0, 1, 1, 8, 0, 2, 0, 4, 0, 8, 4, 1, 6, 5, 5, 16]
+
+fn known(kind: Int) -> Bool {
+  kind >= 0 and kind <= UUID and NAMES[kind] != ""
+}
+
+// A kind's name for a message: "i32", "a struct".
+fn title(kind: Int) -> String {
+  let names = ["", "", "bool", "i8", "double", "", "i16", "", "i32", "", "i64", "string", "struct", "map", "set", "list", "uuid"]
+  if known(kind) { names[kind] } else { "kind {kind}, which Thrift doesn't have" }
+}

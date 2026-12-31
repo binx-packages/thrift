@@ -1,0 +1,461 @@
+/*
+  Reads one .thrift file into an Idl, by the grammar of Apache Thrift
+  0.24 (doc/specs/idl.md, and what its compiler takes besides).
+*/
+
+import idl.model.{ConstDef, ConstPair, ConstValue, EnumDef, EnumValue, FieldDef, Idl, Include, MethodDef, Need, Note, ServiceDef, StructDef, TypeRef, Typedef}
+import idl.tokens.{Token, tokens}
+
+// How deep a type or a constant may nest: list<list<...>>.
+let DEEPEST = 60
+
+let PLAIN = ["bool", "byte", "i8", "i16", "i32", "i64", "double", "string", "binary", "uuid"]
+
+// Words of the language that can't name a type, a service or a method.
+let KEYWORDS = [
+  "namespace", "cpp_include", "cpp_type", "include", "void", "bool", "byte", "i8", "i16", "i32", "i64", "double",
+  "string", "binary", "uuid", "map", "list", "set", "oneway", "async", "typedef", "struct", "union", "exception",
+  "extends", "throws", "service", "enum", "const", "required", "optional", "xsd_all", "xsd_optional", "xsd_nillable",
+  "xsd_attrs",
+]
+
+fn read_file(path: String, source: String) -> Idl! {
+  let words = tokens(source, path)
+  var r = Reading(path: path, words: words, out: Idl(path: path))
+  r.document()
+  r.out
+}
+
+private type Reading {
+  path: String
+  words: List[Token]
+  at: Int = 0
+  out: Idl
+  depth: Int = 0
+
+  // ------------------------------------------------------------ words
+
+  private fn now(self) -> Token {
+    self.words[self.at]
+  }
+
+  private fn wrong(self, wanted: String) -> Error {
+    let t = self.now()
+    let seen = if t.sort == tokens.Quoted { "the text \"{t.text}\"" } else { t.text }
+    Invalid("{self.path}:{t.line}: {wanted} is expected here, not {seen}")
+  }
+
+  // The next word is this sign or keyword.
+  private fn sees(self, text: String) -> Bool {
+    let t = self.now()
+    t.text == text and (t.sort == tokens.Sign or t.sort == tokens.Word)
+  }
+
+  // Passes over a sign or a keyword that may be there.
+  private var fn skip(self, text: String) -> Bool {
+    let there = self.sees(text)
+    if there {
+      self.at += 1
+    }
+    there
+  }
+
+  private var fn need(self, text: String) -> ! {
+    let there = self.skip(text)
+    if not there {
+      return self.wrong(text)
+    }
+  }
+
+  // , or ; which may always be left out.
+  private var fn separator(self) {
+    if self.sees(",") or self.sees(";") {
+      self.at += 1
+    }
+  }
+
+  private var fn quoted(self) -> String! {
+    let t = self.now()
+    if t.sort != tokens.Quoted {
+      return self.wrong("a text in quotes")
+    }
+    self.at += 1
+    t.text
+  }
+
+  // Any name, dots and keywords included.
+  private var fn any_word(self, what: String) -> String! {
+    let t = self.now()
+    if t.sort != tokens.Word {
+      return self.wrong(what)
+    }
+    self.at += 1
+    t.text
+  }
+
+  // The name of something new: no dots, no keyword.
+  private var fn new_name(self, what: String) -> String! {
+    let t = self.now()
+    if t.sort != tokens.Word or t.text.contains(".") or KEYWORDS.contains(t.text) {
+      return self.wrong(what)
+    }
+    self.at += 1
+    t.text
+  }
+
+  // ------------------------------------------------------------ the file
+
+  var fn document(self) -> ! {
+    // A comment of its own at the top is the file's, unless a definition
+    // follows it at once.
+    let first = self.now()
+    if self.sees("namespace") or self.sees("include") or self.sees("cpp_include") {
+      self.out.doc = first.doc
+    }
+
+    while true {
+      if self.skip("include") {
+        let line = self.now().line
+        let path = self.quoted()
+        let file = path.slice((path.find_last("/") ?? -1) + 1, path.len())
+        self.out.includes.push(Include(path, file.slice(0, file.find_last(".") ?? file.len()), line))
+      } else if self.skip("cpp_include") {
+        let _ = self.quoted()
+      } else if self.skip("namespace") {
+        var scope = "*"
+        let every = self.skip("*")
+        if not every {
+          scope = self.any_word("a language, or *")
+        }
+        let name = self.any_word("the namespace's name")
+        self.out.namespaces[scope] = name
+        let _ = self.notes()
+      } else {
+        break
+      }
+      self.separator()
+    }
+
+    while self.now().sort != tokens.End {
+      self.definition()
+      self.separator()
+    }
+  }
+
+  private var fn definition(self) -> ! {
+    let start = self.now()
+    self.at += 1
+    if start.sort != tokens.Word {
+      self.at -= 1
+      return self.wrong("a definition (struct, service, enum, ...)")
+    }
+    match start.text {
+      "const" -> {
+        let kind = self.kind()
+        let name = self.new_name("the constant's name")
+        self.need("=")
+        let value = self.constant()
+        self.out.constants.push(ConstDef(name, start.doc, kind, value, start.line))
+      }
+      "typedef" -> {
+        let kind = self.kind()
+        let name = self.new_name("the new type's name")
+        let _ = self.notes()
+        self.out.typedefs.push(Typedef(name, kind, start.line))
+      }
+      "enum" -> self.enumeration(start)
+      "struct" -> self.structure(start, model.Struct)
+      "union" -> self.structure(start, model.Union)
+      "exception" -> self.structure(start, model.Exception)
+      "service" -> self.service(start)
+      "include", "namespace", "cpp_include" -> {
+        return Invalid("{self.path}:{start.line}: {start.text} goes at the top of the file, before the first definition")
+      }
+      _ -> {
+        self.at -= 1
+        return self.wrong("a definition (struct, service, enum, ...)")
+      }
+    }
+  }
+
+  private var fn enumeration(self, start: Token) -> ! {
+    let name = self.new_name("the enum's name")
+    self.need("\{")
+    var values: List[EnumValue] = []
+    var number = -1
+    while not self.sees("}") {
+      let t = self.now()
+      let value = self.any_word("a value's name")
+      let given = self.skip("=")
+      if given {
+        number = self.whole("the value's number")
+      } else {
+        number += 1
+      }
+      if number < -2147483648 or number > 2147483647 {
+        return Invalid("{self.path}:{t.line}: {name}.{value} is {number}, and an enum's numbers have 32 bits")
+      }
+      for v in values {
+        if v.name == value {
+          return Invalid("{self.path}:{t.line}: {name} has two values called {value}")
+        }
+      }
+      let _ = self.notes()
+      self.separator()
+      values.push(EnumValue(value, number, t.doc))
+    }
+    self.at += 1
+    let _ = self.notes()
+    self.out.enums.push(EnumDef(name, start.doc, values, start.line))
+  }
+
+  private var fn structure(self, start: Token, family: model.Family) -> ! {
+    let name = self.new_name("the {family}'s name")
+    let _ = self.skip("xsd_all")
+    self.need("\{")
+    let fields = self.fields("}", "{family} {name}")
+    let notes = self.notes()
+    self.out.structs.push(StructDef(family, name, start.doc, fields, notes, start.line))
+  }
+
+  private var fn service(self, start: Token) -> ! {
+    let name = self.new_name("the service's name")
+    var parent = ""
+    let extends = self.skip("extends")
+    if extends {
+      parent = self.any_word("the service that it extends")
+    }
+    self.need("\{")
+    var methods: List[MethodDef] = []
+    while not self.sees("}") {
+      let m = self.method()
+      for other in methods {
+        if other.name == m.name {
+          return Invalid("{self.path}:{m.line}: {name} has two methods called {m.name}")
+        }
+      }
+      methods.push(m)
+    }
+    self.at += 1
+    let _ = self.notes()
+    self.out.services.push(ServiceDef(name, start.doc, parent, methods, start.line))
+  }
+
+  private var fn method(self) -> MethodDef! {
+    let start = self.now()
+    let oneway = self.sees("oneway") or self.sees("async")
+    if oneway {
+      self.at += 1
+    }
+    var result: TypeRef? = none
+    let nothing = self.skip("void")
+    if not nothing {
+      result = self.kind()
+    }
+    let name = self.new_name("the method's name")
+    self.need("(")
+    let arguments = self.fields(")", "{name}'s arguments")
+    var throws: List[FieldDef] = []
+    let fails = self.skip("throws")
+    if fails {
+      self.need("(")
+      throws = self.fields(")", "what {name} throws")
+    }
+    let _ = self.notes()
+    self.separator()
+    if oneway and (not nothing or throws.len() > 0) {
+      return Invalid("{self.path}:{start.line}: {name} is oneway, so it gives nothing back: make it void, without throws")
+    }
+    MethodDef(name, start.doc, oneway, result, arguments, throws, start.line)
+  }
+
+  // ------------------------------------------------------------ fields
+
+  private var fn fields(self, end: String, owner: String) -> List[FieldDef]! {
+    var out: List[FieldDef] = []
+    // A field without a number gets -1, -2, ... as in Thrift's compiler.
+    var spare = -1
+    while not self.sees(end) {
+      let start = self.now()
+      var id = spare
+      if start.sort == tokens.Whole {
+        id = start.number
+        self.at += 1
+        self.need(":")
+        if id > 32767 or id < -32768 {
+          return Invalid("{self.path}:{start.line}: {id} is too large for a field's number (at most 32767)")
+        }
+      }
+      if start.sort != tokens.Whole or id <= 0 {
+        id = spare
+        spare -= 1
+        self.out.warnings.push("{self.path}:{start.line}: a field of {owner} has no number of its own above 0, so it gets {id}: give it one, or programs with another order of fields can't read it")
+      }
+
+      var need = model.Normal
+      if self.skip("required") {
+        need = model.Required
+      } else if self.skip("optional") {
+        need = model.Optional
+      }
+      let kind = self.kind()
+      let _ = self.skip("&")
+      let name = self.any_word("the field's name")
+      if name.contains(".") {
+        self.at -= 1
+        return self.wrong("a field's name, without dots,")
+      }
+
+      var value: ConstValue? = none
+      let given = self.skip("=")
+      if given {
+        value = self.constant()
+      }
+      let _ = self.skip("xsd_optional")
+      let _ = self.skip("xsd_nillable")
+      let attributes = self.skip("xsd_attrs")
+      if attributes {
+        self.need("\{")
+        let _ = self.fields("}", "xsd_attrs")
+      }
+      let notes = self.notes()
+      self.separator()
+
+      for f in out {
+        if f.id == id or f.name == name {
+          return Invalid("{self.path}:{start.line}: {owner} has two fields {f.id == id ? "with the number {id}" : "called {name}"}")
+        }
+      }
+      out.push(FieldDef(id, need, kind, name, value, start.doc, notes, start.line))
+    }
+    self.at += 1
+    out
+  }
+
+  private var fn deeper(self) -> ! {
+    self.depth += 1
+    if self.depth > DEEPEST {
+      return Invalid("{self.path}:{self.now().line}: this is nested more than {DEEPEST} deep")
+    }
+  }
+
+  private var fn kind(self) -> TypeRef! {
+    self.deeper()
+    let t = self.now()
+    var name = self.any_word("a type")
+    var got = model.Plain(name)
+
+    if name == "list" or name == "set" or name == "map" {
+      self.cpp_type()
+      self.need("<")
+      let first = self.kind()
+      match name {
+        "list" -> got = model.ListOf(first)
+        "set" -> got = model.SetOf(first)
+        _ -> {
+          self.need(",")
+          let second = self.kind()
+          got = model.MapOf(first, second)
+        }
+      }
+      self.need(">")
+      self.cpp_type()
+    } else if name == "byte" {
+      got = model.Plain("i8")
+    } else if not PLAIN.contains(name) {
+      if KEYWORDS.contains(name) {
+        self.at -= 1
+        return self.wrong("a type")
+      }
+      got = model.Named(name, t.line)
+      self.depth -= 1
+      return got
+    }
+    let _ = self.notes()
+    self.depth -= 1
+    got
+  }
+
+  private var fn cpp_type(self) -> ! {
+    let there = self.skip("cpp_type")
+    if there {
+      let _ = self.quoted()
+    }
+  }
+
+  // (name = "value", other = "x")
+  private var fn notes(self) -> List[Note]! {
+    var out: List[Note] = []
+    let there = self.skip("(")
+    if not there {
+      return out
+    }
+    while not self.sees(")") {
+      let line = self.now().line
+      let name = self.any_word("an annotation's name")
+      var value = "1"
+      let given = self.skip("=")
+      if given {
+        value = self.quoted()
+      }
+      self.separator()
+      out.push(Note(name, value, line))
+    }
+    self.at += 1
+    out
+  }
+
+  // ------------------------------------------------------------ constants
+
+  private var fn whole(self, what: String) -> Int! {
+    let t = self.now()
+    if t.sort != tokens.Whole {
+      return self.wrong(what)
+    }
+    self.at += 1
+    t.number
+  }
+
+  private var fn constant(self) -> ConstValue! {
+    self.deeper()
+    let t = self.now()
+    self.at += 1
+    var got = model.TextValue(t.text)
+    match t.sort {
+      Whole -> got = model.WholeValue(t.number)
+      Real -> got = model.RealValue(t.real)
+      Quoted -> {}
+      Word -> got = model.NameValue(t.text, t.line)
+      _ -> match t.text {
+        "[" -> {
+          var items: List[ConstValue] = []
+          while not self.sees("]") {
+            let item = self.constant()
+            items.push(item)
+            self.separator()
+          }
+          self.at += 1
+          got = model.ListValue(items)
+        }
+        "\{" -> {
+          var pairs: List[ConstPair] = []
+          while not self.sees("}") {
+            let key = self.constant()
+            self.need(":")
+            let value = self.constant()
+            pairs.push(ConstPair(key, value))
+            self.separator()
+          }
+          self.at += 1
+          got = model.MapValue(pairs)
+        }
+        _ -> {
+          self.at -= 1
+          return self.wrong("a value")
+        }
+      }
+    }
+    self.depth -= 1
+    got
+  }
+}

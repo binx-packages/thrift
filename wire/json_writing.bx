@@ -1,0 +1,180 @@
+/*
+  JSON from the binary protocol's bytes, which say what each value is.
+
+  Thrift's own JSON keeps the numbers and kinds of the fields, so that its
+  libraries read it back: \{"1":\{"str":"Montreal"}}. The simple one has
+  the fields' names instead: \{"city":"Montreal"}.
+
+  The bytes come from this package's writer, so they are never broken.
+*/
+
+import json
+import math
+import wire.kinds.{NAMES, STRUCT}
+import wire.limits.{broken}
+import wire.uuids.{uuid_text}
+
+// `head` begins a message: [1,"get",1,7, and ] ends it.
+fn to_json(data: Bytes, head: String) -> Bytes! {
+  var j = Making(data: data, plain: false)
+  j.value(STRUCT, false)
+  let body = j.out.join("")
+  (if head == "" { body } else { "{head}{body}]" }).to_bytes()
+}
+
+fn to_simple_json(data: Bytes, names: List[String]) -> Bytes! {
+  var j = Making(data: data, plain: true, names: names)
+  j.value(STRUCT, false)
+  j.out.join("").to_bytes()
+}
+
+fn quote(text: String) -> String {
+  json.encode(text)
+}
+
+private type Making {
+  data: Bytes
+  plain: Bool
+  names: List[String] = []
+  next_name: Int = 0
+  at: Int = 0
+  out: List[String] = []
+
+  // One value of a kind, by its number in kinds.bx. As a key, a number
+  // stands in quotes.
+  var fn value(self, kind: Int, key: Bool) -> ! {
+    let at = self.at
+    match kind {
+      2 -> {
+        let yes = self.data.byte(at) == 1
+        self.at += 1
+        self.bare(if self.plain { "{yes}" } else if yes { "1" } else { "0" }, key)
+      }
+      3 -> {
+        let b = self.data.byte(at)
+        self.at += 1
+        self.bare("{b > 127 ? b - 256 : b}", key)
+      }
+      6 -> {
+        self.at += 2
+        self.bare("{self.data.int16_be(at)}", key)
+      }
+      8 -> {
+        self.at += 4
+        self.bare("{self.data.int32_be(at)}", key)
+      }
+      10 -> {
+        self.at += 8
+        self.bare("{self.data.int64_be(at)}", key)
+      }
+      4 -> {
+        self.at += 8
+        self.real(math.float_from_bits(self.data.int64_be(at)), key)
+      }
+      11 -> {
+        let end = at + 4 + self.data.int32_be(at)
+        self.at = end
+        self.out.push(quote(self.data.slice(at + 4, end).to_string_lossy()))
+      }
+      12 -> {
+        if key and self.plain {
+          return broken("simple JSON has only texts and numbers as keys, and this map has structs")
+        }
+        self.struct()
+      }
+      13 -> self.map(key)
+      14, 15 -> self.list(key)
+      _ -> {
+        self.at += 16
+        self.out.push("\"{uuid_text(self.data, at)}\"")
+      }
+    }
+  }
+
+  private var fn bare(self, text: String, key: Bool) {
+    self.out.push(if key { "\"{text}\"" } else { text })
+  }
+
+  private var fn real(self, x: Float, key: Bool) {
+    if x.is_nan() {
+      self.out.push("\"NaN\"")
+    } else if x == math.pow(10.0, 400.0) {
+      self.out.push("\"Infinity\"")
+    } else if x == -math.pow(10.0, 400.0) {
+      self.out.push("\"-Infinity\"")
+    } else {
+      self.bare("{x}", key)
+    }
+  }
+
+  private var fn struct(self) -> ! {
+    self.out.push("\{")
+    var first = true
+    while true {
+      let kind = self.data.byte(self.at)
+      self.at += 1
+      if kind == 0 {
+        break
+      }
+      let id = self.data.int16_be(self.at)
+      self.at += 2
+      if not first {
+        self.out.push(",")
+      }
+      first = false
+      if self.plain {
+        self.out.push(quote(self.names[self.next_name]))
+        self.next_name += 1
+        self.out.push(":")
+        self.value(kind, false)
+      } else {
+        self.out.push("\"{id}\":\{\"{NAMES[kind]}\":")
+        self.value(kind, false)
+        self.out.push("}")
+      }
+    }
+    self.out.push("}")
+  }
+
+  private var fn count(self) -> Int {
+    self.at += 4
+    self.data.int32_be(self.at - 4)
+  }
+
+  private var fn list(self, key: Bool) -> ! {
+    if key and self.plain {
+      return broken("simple JSON has only texts and numbers as keys, and this map has lists")
+    }
+    let of = self.data.byte(self.at)
+    self.at += 1
+    let n = self.count()
+    self.out.push(if self.plain { "[" } else { "[\"{NAMES[of]}\",{n}" })
+    for i in 0..n {
+      if i > 0 or not self.plain {
+        self.out.push(",")
+      }
+      self.value(of, false)
+    }
+    self.out.push("]")
+  }
+
+  private var fn map(self, key: Bool) -> ! {
+    if key and self.plain {
+      return broken("simple JSON has only texts and numbers as keys, and this map has maps")
+    }
+    let from = self.data.byte(self.at)
+    let to = self.data.byte(self.at + 1)
+    self.at += 2
+    let n = self.count()
+    self.out.push(if self.plain { "\{" } else { "[\"{NAMES[from]}\",\"{NAMES[to]}\",{n},\{" })
+    for i in 0..n {
+      if i > 0 {
+        self.out.push(",")
+      }
+      self.value(from, true)
+      self.out.push(":")
+      self.value(to, false)
+    }
+    self.out.push(if self.plain { "}" } else { "}]" })
+  }
+}

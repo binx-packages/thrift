@@ -1,0 +1,32 @@
+/*
+  What a message from outside may ask for. Whoever sends it writes the
+  sizes in it, and may lie.
+*/
+
+type Limits {
+  // The bytes of one message on the wire, and once unpacked.
+  max_message: Int = 16_384_000
+  // What one message may take in memory once it's read. An empty struct
+  // is one byte on the wire and a hundred here.
+  max_memory: Int = 64_000_000
+  // How deep structs, lists, sets and maps may be inside each other.
+  max_depth: Int = 64
+  // What a message's headers may take together (THeader and HTTP).
+  max_headers: Int = 65_536
+}
+
+// A failure that says which limit it was: e.fields["limit"].
+fn beyond(what: String, limit: String, most: Int) -> Error {
+  Invalid("thrift: {what}: the limit is {most} ({limit})", {"limit": limit})
+}
+
+fn broken(what: String) -> Error {
+  Invalid("thrift: {what}")
+}
+
+// A limit below 1 would let nothing in, or be taken for "no limit".
+fn check_limits(l: Limits) -> ! {
+  if l.max_message < 1 or l.max_memory < 1 or l.max_depth < 1 or l.max_headers < 1 {
+    return Invalid("thrift: a limit is below 1: give each one a number above it")
+  }
+}

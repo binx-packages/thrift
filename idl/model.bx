@@ -1,0 +1,135 @@
+/*
+  What a .thrift file says, as values: what the reader makes and the
+  generator writes BinX from.
+*/
+
+type Idl {
+  path: String
+  doc: String = ""
+  includes: List[Include] = []
+  // The namespaces by language: {"*": "shop.v1", "binx": "shop"}.
+  namespaces: Map[String, String] = {}
+  typedefs: List[Typedef] = []
+  enums: List[EnumDef] = []
+  structs: List[StructDef] = []
+  services: List[ServiceDef] = []
+  constants: List[ConstDef] = []
+  // What works but is better changed: a field without a number, ...
+  warnings: List[String] = []
+}
+
+type Include {
+  // As written, and the name that its types have here: shared.Money.
+  path: String
+  prefix: String
+  line: Int
+  // The file that was found for it.
+  found: String = ""
+}
+
+// A type as a field names it.
+enum TypeRef {
+  Plain(name: String)                      // bool, i8, i16, i32, i64, double, string, binary, uuid
+  Named(name: String, line: Int)           // Order, shared.Money
+  ListOf(item: TypeRef)
+  SetOf(item: TypeRef)
+  MapOf(key: TypeRef, value: TypeRef)
+}
+
+type Note {
+  name: String
+  value: String
+  line: Int
+}
+
+type Typedef {
+  name: String
+  target: TypeRef
+  line: Int
+}
+
+type EnumDef {
+  name: String
+  doc: String
+  values: List[EnumValue]
+  line: Int
+}
+
+type EnumValue {
+  name: String
+  number: Int
+  doc: String
+}
+
+enum Family {
+  Struct = "struct"
+  Union = "union"
+  Exception = "exception"
+}
+
+type StructDef {
+  family: Family
+  name: String
+  doc: String
+  fields: List[FieldDef]
+  notes: List[Note]
+  line: Int
+}
+
+enum Need {
+  Required
+  Optional
+  Normal
+}
+
+type FieldDef {
+  id: Int
+  need: Need
+  kind: TypeRef
+  name: String
+  value: ConstValue?
+  doc: String
+  notes: List[Note]
+  line: Int
+}
+
+type ServiceDef {
+  name: String
+  doc: String
+  parent: String
+  methods: List[MethodDef]
+  line: Int
+}
+
+type MethodDef {
+  name: String
+  doc: String
+  oneway: Bool
+  // none: void.
+  result: TypeRef?
+  arguments: List[FieldDef]
+  throws: List[FieldDef]
+  line: Int
+}
+
+type ConstDef {
+  name: String
+  doc: String
+  kind: TypeRef
+  value: ConstValue
+  line: Int
+}
+
+enum ConstValue {
+  WholeValue(number: Int)
+  RealValue(number: Float)
+  TextValue(text: String)
+  NameValue(name: String, line: Int)       // another constant, or Status.PAID
+  ListValue(items: List[ConstValue])
+  MapValue(pairs: List[ConstPair])
+}
+
+type ConstPair {
+  key: ConstValue
+  value: ConstValue
+}

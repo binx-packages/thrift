@@ -1,0 +1,127 @@
+/*
+  Names of a .thrift file as BinX writes them: getOrder is get_order,
+  order_line is OrderLine, and STATUS_PAID of Status is StatusPaid.
+*/
+
+// Words that can't name a variable or a parameter: they get a _.
+let WORDS = [
+  "and", "break", "continue", "else", "enum", "extern", "false", "fn", "for", "if", "import", "in", "let", "match",
+  "none", "not", "or", "return", "spawn", "true", "type", "var", "while", "self", "private", "extend", "export",
+  "interface", "implements", "some", "ok", "err", "catch", "print", "channel", "channel_named", "assert", "assert_eq",
+  "panic", "error", "dump", "dd", "null", "nil", "as", "const", "defer", "impl", "is", "macro", "pub", "select",
+  "trait", "unsafe", "where", "yield", "class", "try", "throw", "async", "await", "goto", "this", "thrift", "c",
+]
+
+// Types and kinds of failure that every BinX program has.
+let TYPES = [
+  "Int", "Float", "Decimal", "Bool", "String", "Bytes", "Byte", "List", "Map", "Channel", "Received", "Json", "Error",
+  "Process", "Failure", "Self", "NotFound", "Invalid", "Unauthorized", "Forbidden", "Conflict", "Unavailable",
+  "Failed", "Message", "TimedOut", "Closed", "Finished", "Crashed", "Stopped", "Key", "Number", "Ordered",
+]
+
+private fn upper(c: Int) -> Bool {
+  c >= 65 and c <= 90
+}
+
+// getHTTPServer -> get_http_server
+fn snake(name: String) -> String {
+  var out: List[String] = []
+  for i in 0..name.len() {
+    if upper(name.byte(i)) and i > 0 and name.byte(i - 1) != 95 {
+      let after_small = not upper(name.byte(i - 1))
+      let before_small = i + 1 < name.len() and name.byte(i + 1) >= 97
+      if after_small or before_small {
+        out.push("_")
+      }
+    }
+    out.push(name.slice(i, i + 1).lower())
+  }
+  // A name that begins with _ means "nobody reads this" in BinX.
+  var got = out.join("")
+  while got.len() > 1 and got.starts_with("_") {
+    got = got.slice(1, got.len())
+  }
+  got
+}
+
+// A parameter's or a variable's name.
+fn variable(name: String) -> String {
+  let s = snake(name)
+  if WORDS.contains(s) { "{s}_" } else { s }
+}
+
+// order_line -> OrderLine, STATUS -> Status
+fn camel(name: String) -> String {
+  let shouting = name == name.upper()
+  var out = ""
+  for part in name.split("_") {
+    let rest = part.slice(part.len() > 0 ? 1 : 0, part.len())
+    out += "{part.slice(0, part.len() > 0 ? 1 : 0).upper()}{shouting ? rest.lower() : rest}"
+  }
+  out
+}
+
+// A type's name.
+fn type_name(name: String) -> String {
+  let s = camel(name)
+  if TYPES.contains(s) or s == "" or s.byte(0) < 58 { "{s}_" } else { s }
+}
+
+// Status and STATUS_PAID, or PAID -> StatusPaid
+fn case_name(owner: String, value: String) -> String {
+  let prefix = "{snake(owner)}_"
+  let small = value.lower()
+  let rest = if small.starts_with(prefix) and small.len() > prefix.len() { value.slice(prefix.len(), value.len()) } else { value }
+  "{owner}{camel(rest)}"
+}
+
+// maxItems -> MAX_ITEMS
+fn constant_name(name: String) -> String {
+  snake(name).upper()
+}
+
+// A text as BinX writes it in its code.
+fn literal(text: String) -> String {
+  var out: List[String] = []
+  var from = 0
+  for i in 0..text.len() {
+    let b = text.byte(i)
+    let written = match b {
+      34 -> "\\\""
+      92 -> "\\\\"
+      123 -> "\\\{"
+      125 -> "\\}"
+      10 -> "\\n"
+      9 -> "\\t"
+      13 -> "\\r"
+      0 -> "\\0"
+      _ -> b < 32 ? "\\u\{{hex(b)}}" : ""
+    }
+    if written != "" {
+      out.push(text.slice(from, i))
+      out.push(written)
+      from = i + 1
+    }
+  }
+  out.push(text.slice(from, text.len()))
+  "\"{out.join("")}\""
+}
+
+private fn hex(b: Int) -> String {
+  let digits = "0123456789abcdef"
+  "{digits.slice(b / 16, b / 16 + 1)}{digits.slice(b % 16, b % 16 + 1)}"
+}
+
+// Names that are taken in one file: a second one gets a _ at its end.
+type Taken {
+  private names: Map[String, Bool] = {}
+
+  var fn new(self, wanted: String) -> String {
+    var name = wanted
+    while self.names.has(name) {
+      name = "{name}_"
+    }
+    self.names[name] = true
+    name
+  }
+}
