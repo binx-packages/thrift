@@ -327,6 +327,7 @@ private fn names_of(idl: Idl) -> Names! {
     for m in s.methods {
       for end in ["Args", "Result"] {
         n.type("{s.name} {m.name} {end}", "{name}{camel(m.name)}{end}")
+        n.stem("{s.name} {m.name} {end}", "{snake(s.name)}_{snake(m.name)}_{end.lower()}")
       }
       n.stem("{s.name} {m.name}", "{snake(s.name)}_{snake(m.name)}")
     }

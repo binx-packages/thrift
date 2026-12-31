@@ -1,0 +1,342 @@
+/*
+  Finds where a message ends, when nothing before it says how long it is
+  (the "buffered" transport). The bytes arrive in pieces: `look` goes on
+  from where it stopped, so a message that comes slowly costs no more
+  than one that comes at once.
+
+  It only follows the sizes in the message. The Reader checks the rest
+  when the whole message is there.
+*/
+
+import wire.kinds.{FROM_COMPACT, Protocol, SMALLEST, known}
+import wire.limits.{Limits, beyond, broken}
+
+type Walk {
+  protocol: Protocol
+  limits: Limits
+  // The bytes looked at so far. It can be past the last one that came: a
+  // text's end is known before the text is there.
+  at: Int = 0
+  // Where the message begins in the bytes it's given.
+  from: Int = 0
+  private begun: Bool = false
+  // What is still open: a struct is 0; a list is its kind and how many
+  // values are left; a map has two kinds.
+  private open: List[Int] = []
+  // JSON: the brackets that are open, and whether it's inside a text.
+  private depth: Int = 0
+  private quoted: Bool = false
+
+  // Whether the whole message is in `data`. It ends at `at`.
+  var fn look(self, data: List[Byte]) -> Bool! {
+    if self.protocol == kinds.Json {
+      return self.look_json(data)
+    }
+    if not self.begun {
+      let start = self.envelope(data)
+      if start < 0 {
+        return self.fits()
+      }
+      self.at = start
+      self.begun = true
+      self.open.push(0)
+    }
+    while self.open.len() > 0 {
+      let went = self.step(data)
+      if not went {
+        return self.fits()
+      }
+    }
+    self.fits()
+    self.at <= data.len()
+  }
+
+  // false, or a failure when the message is longer than it may be.
+  private fn fits(self) -> Bool! {
+    if self.at - self.from > self.limits.max_message {
+      return beyond("a message of more than {self.at - self.from} bytes", "max_message", self.limits.max_message)
+    }
+    false
+  }
+
+  // Where the message's struct begins; -1: not there yet.
+  private fn envelope(self, data: List[Byte]) -> Int! {
+    if self.protocol == kinds.Compact {
+      let sequence = varint(data, self.from + 2)
+      let name = sequence.end < 0 ? sequence : varint(data, sequence.end)
+      if name.value > 1024 or name.value < 0 {
+        return broken("a method's name of {name.value} bytes")
+      }
+      return name.end < 0 ? -1 : name.end + name.value
+    }
+    // The version, the name's length, the name, the number.
+    let n = int32(data, self.from + 4)
+    let there = data.len() >= self.from + 8
+    if there and (n < 0 or n > 1024) {
+      return broken("a method's name of {n} bytes")
+    }
+    there ? self.from + n + 12 : -1
+  }
+
+  // One step further. false: the bytes for it aren't there yet.
+  private var fn step(self, data: List[Byte]) -> Bool! {
+    let top = self.open.len() - 1
+    let now = self.open[top]
+    if now == 0 {
+      return self.field(data)
+    }
+
+    // A list: the kind of its values, and of what comes after each of them
+    // in a map, 5 bits each; and above them how many are left.
+    let left = now >> 10
+    if left == 0 {
+      let _ = self.open.pop()
+      return true
+    }
+    let kind = now & 31
+    let other = now >> 5 & 31
+    let size = self.fixed(kind)
+    if other == 0 and size > 0 {
+      self.at += size * left
+      let _ = self.open.pop()
+      return true
+    }
+
+    // In a map the two kinds take turns.
+    let before = self.open.len()
+    let went = self.value(kind, data)
+    if went {
+      let next = if other == 0 { kind } else { other | kind << 5 }
+      let at = before - 1
+      self.open[at] = (left - 1) << 10 | next
+    }
+    went
+  }
+
+  private var fn field(self, data: List[Byte]) -> Bool! {
+    if self.at >= data.len() {
+      return false
+    }
+    let b = data[self.at]
+    if b == 0 {
+      self.at += 1
+      let _ = self.open.pop()
+      return true
+    }
+    if self.protocol != kinds.Compact {
+      let was = self.at
+      self.at += 3
+      let went = self.value(b, data)
+      if not went {
+        self.at = was
+      }
+      return went
+    }
+
+    let was = self.at
+    self.at += 1
+    if b < 16 {
+      let id = varint(data, self.at)
+      if id.end < 0 {
+        self.at = was
+        return false
+      }
+      self.at = id.end
+    }
+    let kind = FROM_COMPACT[b & 15]
+    if kind == 2 {
+      return true
+    }
+    let went = self.value(kind, data)
+    if not went {
+      self.at = was
+    }
+    went
+  }
+
+  // How many bytes every value of a kind has; 0 when they differ.
+  private fn fixed(self, kind: Int) -> Int {
+    if self.protocol == kinds.Compact and (kind == 6 or kind == 8 or kind == 10) {
+      return 0
+    }
+    kind < 11 or kind == 16 ? SMALLEST[kind] : 0
+  }
+
+  // Goes past a value, or opens it. Changes nothing when it says false.
+  private var fn value(self, kind: Int, data: List[Byte]) -> Bool! {
+    if not known(kind) {
+      return broken("a value of kind {kind}, which Thrift doesn't have, at byte {self.at}")
+    }
+    let size = self.fixed(kind)
+    if size > 0 {
+      self.at += size
+      return true
+    }
+    let compact = self.protocol == kinds.Compact
+    match kind {
+      12 -> self.begin(0)
+      11 -> {
+        let n = compact ? varint(data, self.at) : count32(data, self.at)
+        if n.end >= 0 {
+          self.sane(n.value)
+          self.at = n.end + n.value
+        }
+        n.end >= 0
+      }
+      13 -> {
+        // binary: two kinds, a count. compact: a count, two kinds in one byte.
+        let n = compact ? varint(data, self.at) : count32(data, self.at + 2)
+        if n.end < 0 or compact and n.value > 0 and n.end >= data.len() {
+          return false
+        }
+        self.sane(n.value)
+        var from = 0
+        var to = 0
+        if compact {
+          self.at = n.value > 0 ? n.end + 1 : n.end
+          if n.value > 0 {
+            from = FROM_COMPACT[data[n.end] >> 4]
+            to = FROM_COMPACT[data[n.end] & 15]
+          }
+        } else {
+          from = data[self.at]
+          to = data[self.at + 1]
+          self.at = n.end
+        }
+        if n.value > 0 {
+          if not known(from) or not known(to) {
+            return broken("a map of kinds that Thrift doesn't have, at byte {self.at}")
+          }
+          self.begin((n.value * 2) << 10 | to << 5 | from)?
+        } else {
+          true
+        }
+      }
+      14, 15 -> {
+        if self.at >= data.len() {
+          return false
+        }
+        let head = data[self.at]
+        var n = Number(head >> 4, self.at + 1)
+        var of = head
+        if compact {
+          of = FROM_COMPACT[head & 15]
+          if head > 239 {
+            n = varint(data, self.at + 1)
+          }
+        } else {
+          n = count32(data, self.at + 1)
+        }
+        if n.end < 0 {
+          return false
+        }
+        self.sane(n.value)
+        self.at = n.end
+        if n.value > 0 {
+          if not known(of) {
+            return broken("a list of a kind that Thrift doesn't have, at byte {self.at}")
+          }
+          self.begin(n.value << 10 | of)?
+        } else {
+          true
+        }
+      }
+      // A number of the compact protocol.
+      _ -> {
+        let n = varint(data, self.at)
+        if n.end >= 0 {
+          self.at = n.end
+        }
+        n.end >= 0
+      }
+    }
+  }
+
+  private var fn begin(self, what: Int) -> Bool! {
+    if self.open.len() >= self.limits.max_depth {
+      return beyond("values too deep inside each other", "max_depth", self.limits.max_depth)
+    }
+    self.open.push(what)
+    true
+  }
+
+  // Every value has a byte at least, so a count can't be above the limit.
+  private fn sane(self, n: Int) -> ! {
+    if n < 0 {
+      return broken("a size below 0, at byte {self.at}")
+    }
+    if n > self.limits.max_message {
+      return beyond("a message that says it has {n} bytes or values", "max_message", self.limits.max_message)
+    }
+  }
+
+  // JSON ends with the bracket that closes the first one.
+  private var fn look_json(self, data: List[Byte]) -> Bool! {
+    while self.at < data.len() {
+      let b = data[self.at]
+      if self.quoted {
+        if b == 92 {
+          self.at += 1
+        } else if b == 34 {
+          self.quoted = false
+        }
+      } else if b == 34 {
+        self.quoted = true
+      } else if b == 91 or b == 123 {
+        self.depth += 1
+      } else if b == 93 or b == 125 {
+        self.depth -= 1
+        if self.depth <= 0 {
+          self.at += 1
+          return true
+        }
+      }
+      self.at += 1
+      if self.at - self.from > self.limits.max_message {
+        return self.fits()
+      }
+    }
+    false
+  }
+}
+
+// A number that was read, and where it ended: -1 when it isn't all there.
+private type Number {
+  value: Int
+  end: Int
+}
+
+fn walk(protocol: Protocol, limits: Limits, from: Int) -> Walk {
+  Walk(protocol, limits, at: from, from: from)
+}
+
+private fn varint(data: List[Byte], from: Int) -> Number! {
+  var n = 0
+  var shift = 0
+  var at = from
+  while at < data.len() {
+    let b = data[at]
+    at += 1
+    n = n | (b & 127) << shift
+    if b < 128 {
+      return Number(n, at)
+    }
+    shift += 7
+    if shift > 63 {
+      return broken("a number longer than 64 bits, at byte {at}")
+    }
+  }
+  Number(0, -1)
+}
+
+private fn int32(data: List[Byte], at: Int) -> Int {
+  if at + 4 > data.len() {
+    return 0
+  }
+  let n = data[at] << 24 | data[at + 1] << 16 | data[at + 2] << 8 | data[at + 3]
+  n > 2147483647 ? n - 4294967296 : n
+}
+
+private fn count32(data: List[Byte], at: Int) -> Number {
+  at + 4 > data.len() ? Number(0, -1) : Number(int32(data, at), at + 4)
+}

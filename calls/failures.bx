@@ -1,0 +1,136 @@
+/*
+  Failures that travel: the exceptions of a .thrift file, and the general
+  one that a server answers when a call can't be answered at all
+  (TApplicationException).
+*/
+
+import base64
+import wire.kinds.{I32, STRING}
+import wire.reader.{Reader}
+import wire.writer.{Writer}
+
+// Why a server didn't answer a call, by Thrift's own numbers.
+enum Problem {
+  Unknown = "unknown"
+  UnknownMethod = "unknown method"
+  WrongMessage = "wrong message type"
+  WrongMethod = "wrong method name"
+  WrongSequence = "wrong sequence number"
+  NoAnswer = "no answer"
+  Internal = "internal error"
+  BadCall = "bad call"
+  WrongTransform = "invalid transform"
+  WrongProtocol = "invalid protocol"
+  WrongClient = "unsupported client"
+}
+
+let PROBLEMS = [
+  Unknown,
+  UnknownMethod,
+  WrongMessage,
+  WrongMethod,
+  WrongSequence,
+  NoAnswer,
+  Internal,
+  BadCall,
+  WrongTransform,
+  WrongProtocol,
+  WrongClient,
+]
+
+fn problem(p: Problem, message: String) -> Error {
+  let fields = {"problem": p.text()}
+  match p {
+    UnknownMethod -> NotFound(message, fields)
+    BadCall -> Invalid(message, fields)
+    _ -> Failed(message, fields)
+  }
+}
+
+// Why the server didn't answer; none for any other failure.
+fn problem_of(e: Error) -> Problem? {
+  match e.fields["problem"] {
+    some(text) -> (Problem.from(text) catch _ { return none })
+    none -> none
+  }
+}
+
+// For the generated code: a method that has to give something gave nothing.
+fn no_answer(method: String) -> Error {
+  problem(NoAnswer, "thrift: the server answered {method} without a value")
+}
+
+// For the generated code: the arguments of a call can't be read.
+fn bad_call(e: Error) -> Error {
+  Invalid(e.message, {"problem": BadCall.text(), "call": "refused"})
+}
+
+// ================================================================ exceptions
+
+/*
+  For the generated code: an exception as a failure. Its bytes go along, so
+  that the exception can be had back from the failure, here or in a server
+  that passes it on.
+*/
+fn exception(kind: String, message: String, name: String, w: Writer) -> Error {
+  var writer = w
+  let data = writer.done() catch e {
+    return e
+  }
+  let fields = {"exception": name, "data": base64.encode(data)}
+  match kind {
+    "NotFound" -> NotFound(message, fields)
+    "Invalid" -> Invalid(message, fields)
+    "Unauthorized" -> Unauthorized(message, fields)
+    "Forbidden" -> Forbidden(message, fields)
+    "Conflict" -> Conflict(message, fields)
+    "Unavailable" -> Unavailable(message, fields)
+    _ -> Failed(message, fields)
+  }
+}
+
+// For the generated code: the bytes of the exception `name` in a failure.
+fn exception_in(e: Error, name: String) -> Bytes? {
+  if (e.fields["exception"] ?? "") != name {
+    return none
+  }
+  base64.decode(e.fields["data"] ?? "")
+}
+
+// ================================================================ the general one
+
+extend Writer {
+  // {1: string message, 2: i32 type}
+  var fn write_problem(self, p: Problem, message: String) {
+    let was = self.open()
+    self.field(STRING, 1, "message")
+    self.string(message)
+    self.field(I32, 2, "type")
+    self.i32(PROBLEMS.find(p) ?? 0)
+    self.close(was)
+  }
+}
+
+extend Reader {
+  var fn read_problem(self, method: String) -> Error! {
+    let was = self.open(48)
+    var message = ""
+    var kind = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> message = self.string()
+        72 -> kind = self.i32()
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    // The text is the server's: a megabyte of it helps nobody.
+    if message.len() > 2000 {
+      message = "{message.slice(0, 2000).to_bytes().to_string_lossy()}..."
+    }
+    let p = kind >= 0 and kind < PROBLEMS.len() ? PROBLEMS[kind] : Unknown
+    problem(p, "thrift: {method}: {message == "" ? p.text() : message}")
+  }
+}

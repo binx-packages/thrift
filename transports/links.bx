@@ -1,0 +1,174 @@
+/*
+  One connection, plain or with TLS, and what came over it but wasn't
+  read yet.
+*/
+
+import net
+import time
+import tls
+import wire.limits.{broken}
+
+type Link {
+  plain: net.Conn? = none
+  secure: tls.Conn? = none
+  // What came, and how much of it was taken already.
+  buffer: List[Byte] = []
+  start: Int = 0
+  // What a handler found when it looked whether the client is still there.
+  early: Channel[Bytes]? = none
+
+  /*
+    Waits at most `ms` for more bytes, and adds them to the buffer. false:
+    the other side closed the connection. Unavailable: nothing came.
+  */
+  var fn more(self, ms: Int) -> Bool! {
+    match self.early {
+      some(e) -> {
+        match e.receive_within(0).value() {
+          some(b) -> {
+            self.buffer.append(b)
+            return b.len() > 0
+          }
+          none -> {}
+        }
+      }
+      none -> {}
+    }
+    match self.arrived(ms) {
+      ok(some(b)) -> {
+        self.buffer.append(b)
+        true
+      }
+      ok(none) -> false
+      err(e) -> return e
+    }
+  }
+
+  fn arrived(self, ms: Int) -> Bytes?! {
+    let wait = ms < 0 ? 0 : ms
+    match self.secure {
+      some(c) -> return c.read_bytes_within(wait)
+      none -> {}
+    }
+    match self.plain {
+      some(c) -> c.read_bytes_within(wait)
+      none -> none
+    }
+  }
+
+  // Sends all of it by `deadline` (time.now_ms()).
+  fn send(self, data: Bytes, deadline: Int) -> ! {
+    let left = deadline - time.now_ms()
+    let wait = left < 1 ? 1 : left
+    var sent = false
+    match self.secure {
+      some(c) -> sent = c.write_bytes_within(data, wait)
+      none -> {}
+    }
+    match self.plain {
+      some(c) -> sent = c.write_bytes_within(data, wait)
+      none -> {}
+    }
+    if not sent {
+      return Unavailable("thrift: the connection was closed")
+    }
+  }
+
+  // Whether the other side is still there and said nothing by itself: a
+  // connection that waited in a pool has to be both.
+  fn quiet(self) -> Bool {
+    if self.waiting() > 0 {
+      return false
+    }
+    match self.arrived(0) {
+      ok(_) -> false
+      err(_) -> true
+    }
+  }
+
+  // This process has it from now on.
+  fn keep(self) {
+    match self.secure {
+      some(c) -> {
+        let _ = c.keep()
+      }
+      none -> {}
+    }
+    match self.plain {
+      some(c) -> {
+        let _ = c.keep()
+      }
+      none -> {}
+    }
+  }
+
+  fn address(self) -> String {
+    match self.secure {
+      some(c) -> return c.address()
+      none -> {}
+    }
+    match self.plain {
+      some(c) -> c.address()
+      none -> ""
+    }
+  }
+
+  // Who the client's certificate says it is; "" without one.
+  fn subject(self) -> String {
+    match self.secure {
+      some(c) -> c.peer_subject()
+      none -> ""
+    }
+  }
+
+  fn close(self) {
+    match self.secure {
+      some(c) -> c.close()
+      none -> {}
+    }
+    match self.plain {
+      some(c) -> c.close()
+      none -> {}
+    }
+  }
+
+  // The bytes that came and weren't taken.
+  fn waiting(self) -> Int {
+    self.buffer.len() - self.start
+  }
+
+  // Moves what is waiting to the buffer's beginning.
+  var fn tidy(self) {
+    if self.start > 0 {
+      self.buffer = self.buffer.slice(self.start, self.buffer.len())
+      self.start = 0
+    }
+  }
+
+  /*
+    Waits until `n` bytes are there. The memory grows with what came, not
+    with what a size promised. false: the connection ended before the
+    first of them.
+  */
+  var fn fill(self, n: Int, deadline: Int) -> Bool! {
+    while self.waiting() < n {
+      self.tidy()
+      let there = self.more(deadline - time.now_ms())
+      if not there {
+        if self.waiting() == 0 {
+          return false
+        }
+        return broken("the connection was closed in the middle of a message")
+      }
+    }
+    true
+  }
+
+  // Takes the first `n` bytes out of the buffer.
+  var fn take(self, n: Int) -> Bytes {
+    let end = self.start + n
+    let got = self.buffer.slice(self.start, end).to_bytes()
+    self.start = end
+    got
+  }
+}

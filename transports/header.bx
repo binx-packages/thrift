@@ -1,0 +1,201 @@
+/*
+  The header transport (doc/specs/HeaderFormat.md of Apache Thrift): a
+  frame with headers, the protocol's number and zlib compression.
+
+    magic 0x0fff, flags, sequence number, the header's size / 4
+    protocol, transforms (1: zlib), infos (1: names and values), padding
+    the message
+*/
+
+import gzip
+import wire.kinds.{Protocol}
+import wire.limits.{Limits, beyond, broken}
+
+type HeaderFrame {
+  protocol: Protocol = kinds.Binary
+  flags: Int = 0
+  sequence: Int = 0
+  zlib: Bool = false
+  headers: Map[String, String] = {}
+  payload: Bytes = "".to_bytes()
+}
+
+// A frame's contents, after its length.
+fn read_header(frame: Bytes, limits: Limits) -> HeaderFrame! {
+  if frame.len() < 14 {
+    return broken("a header frame of {frame.len()} bytes")
+  }
+  let size = frame.uint16_be(8) * 4
+  if size > frame.len() - 10 {
+    return broken("a header of {size} bytes in a frame of {frame.len()}")
+  }
+  if size > limits.max_headers {
+    return beyond("a header of {size} bytes", "max_headers", limits.max_headers)
+  }
+
+  var out = HeaderFrame(flags: frame.uint16_be(2), sequence: frame.int32_be(4))
+  var p = Pieces(frame, 10, 10 + size)
+  let protocol = p.number()
+  out.protocol = match protocol {
+    0 -> kinds.Binary
+    2 -> kinds.Compact
+    _ -> return broken("a header frame with protocol {protocol}: only 0 (binary) and 2 (compact) are known")
+  }
+
+  // Each transform once: zlib in zlib in zlib grows a small frame a
+  // thousandfold at every step.
+  let transforms = p.number()
+  for _ in 0..transforms {
+    let t = p.number()
+    if t == 1 and not out.zlib {
+      out.zlib = true
+    } else if t != 0 {
+      return broken(t == 1 ? "a header frame that is compressed twice" : "a header frame with transform {t}: only 1 (zlib) is known")
+    }
+  }
+
+  while p.at < p.end {
+    let info = p.number()
+    if info != 1 {
+      // Padding, or something newer: the rest is to be ignored.
+      break
+    }
+    let count = p.number()
+    for _ in 0..count {
+      let name = p.text()
+      let value = p.text()
+      out.headers[name] = value
+    }
+  }
+
+  let rest = frame.slice(10 + size, frame.len())
+  out.payload = out.zlib ? unpack(rest, limits.max_message)? : rest
+  out
+}
+
+// The frame's contents for a message, without the frame's length.
+fn write_header(message: Bytes, protocol: Protocol, h: HeaderFrame) -> Bytes! {
+  var head: List[Byte] = []
+  head.push(protocol == kinds.Compact ? 2 : 0)
+  if h.zlib {
+    head.push(1)
+  }
+  head.push(h.zlib ? 1 : 0)
+  if h.headers.len() > 0 {
+    head.push(1)
+    head.append(number_bytes(h.headers.len()))
+    for name, value in h.headers {
+      for part in [name, value] {
+        head.append(number_bytes(part.len()))
+        head.append(part.to_bytes())
+      }
+    }
+  }
+  while head.len() % 4 != 0 {
+    head.push(0)
+  }
+  if head.len() > 262_140 {
+    return broken("headers of {head.len()} bytes: the header transport takes 262140")
+  }
+
+  var out: List[Byte] = []
+  out.push_int16_be(4095)
+  out.push_int16_be(h.flags)
+  out.push_int32_be(h.sequence)
+  out.push_int16_be(head.len() / 4)
+  out.append(head)
+  out.append(h.zlib ? pack(message) : message)
+  out.to_bytes()
+}
+
+// ================================================================ pieces
+
+private type Pieces {
+  data: Bytes
+  at: Int
+  end: Int
+
+  // A number of at most 32 bits.
+  var fn number(self) -> Int! {
+    var n = 0
+    for shift in [0, 7, 14, 21, 28] {
+      if self.at >= self.end {
+        return broken("a header that is cut short")
+      }
+      let b = self.data.byte(self.at)
+      self.at += 1
+      n = n | (b & 127) << shift
+      if b < 128 {
+        return n
+      }
+    }
+    broken("a number in a header that is too long")
+  }
+
+  var fn text(self) -> String! {
+    let n = self.number()
+    if n > self.end - self.at {
+      return broken("a header with a text of {n} bytes where {self.end - self.at} are left")
+    }
+    self.at += n
+    match self.data.slice(self.at - n, self.at).to_string() {
+      some(s) -> s
+      none -> return broken("a header that isn't UTF-8")
+    }
+  }
+}
+
+private fn number_bytes(n: Int) -> List[Byte] {
+  var out: List[Byte] = []
+  var left = n
+  while left > 127 {
+    out.push(left & 127 | 128)
+    left = left >> 7
+  }
+  out.push(left)
+  out
+}
+
+// ================================================================ zlib
+
+// RFC 1950: two bytes, the deflated data, and a checksum.
+fn pack(data: Bytes) -> Bytes {
+  var out: List[Byte] = [120, 156]
+  out.append(gzip.deflate(data, 6))
+  out.push_int32_be(adler32(data))
+  out.to_bytes()
+}
+
+fn unpack(data: Bytes, max: Int) -> Bytes! {
+  if data.len() < 6 or data.byte(0) & 15 != 8 or (data.byte(0) << 8 | data.byte(1)) % 31 != 0 or data.byte(1) & 32 != 0 {
+    return broken("compressed data that isn't zlib")
+  }
+  let got = gzip.inflate(data.slice(2, data.len() - 4), max) catch e {
+    if e.fields.len() == 0 {
+      return broken("compressed data that is damaged")
+    }
+    return beyond("compressed data that is larger than a message may be", "max_message", max)
+  }
+  if adler32(got) != data.uint32_be(data.len() - 4) {
+    return broken("compressed data with a wrong checksum")
+  }
+  got
+}
+
+fn adler32(data: Bytes) -> Int {
+  var a = 1
+  var b = 0
+  var at = 0
+  while at < data.len() {
+    // The remainder only now and then: 5552 bytes never grow too large.
+    let end = at + 5552 < data.len() ? at + 5552 : data.len()
+    for i in at..end {
+      a += data.byte(i)
+      b += a
+    }
+    a = a % 65521
+    b = b % 65521
+    at = end
+  }
+  b << 16 | a
+}

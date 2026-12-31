@@ -1,0 +1,332 @@
+/*
+  A client: it sends calls and waits for their answers. The clients that
+  are made from a .thrift file stand on it.
+*/
+
+import base64
+import http
+import net
+import shared
+import time
+import tls
+import calls.failures.{problem}
+import client.how.{How, Place}
+import client.pools.{Pool}
+import transports.framing.{Packet, wrap}
+import transports.header.{HeaderFrame}
+import transports.links.{Link}
+import wire.reader.{Reader, open_message, reader}
+import wire.writer.{Writer, writer}
+
+type Inside {
+  how: How
+  place: Place
+  pool: Pool
+  count: shared.Number
+}
+
+fn client(how: How, place: Place, pool: Pool) -> Client {
+  Client(Inside(how, place, pool, shared.number(0)))
+}
+
+/*
+  Every process of a program can use the same client at once. Its settings
+  for one call are changed on a copy:
+
+    orders_client(client.within(500)).get_order("A-7")
+*/
+type Client {
+  private inside: Inside
+  private service: String = ""
+
+  // The client for one service of a server that has several.
+  fn of(self, service: String) -> Client {
+    var c = self
+    c.service = service
+    c
+  }
+
+  // The same client with another time limit, in milliseconds.
+  fn within(self, ms: Int) -> Client {
+    var c = self
+    c.inside.how.timeout_ms = ms < 1 ? 1 : ms
+    c
+  }
+
+  // The same client with one more header (the header and http transports).
+  fn with_header(self, name: String, value: String) -> Client {
+    var c = self
+    c.inside.how.headers[name] = value
+    c
+  }
+
+  // Closes its connections. Calls after it fail.
+  fn close(self) {
+    self.inside.pool.close()
+  }
+
+  // Opens a connection, to know at once whether the server is there.
+  fn try_out(self) -> ! {
+    let pool = self.inside.pool
+    if self.inside.place.url != "" {
+      return
+    }
+    let lease = pool.take(time.now_ms() + self.inside.how.connect_ms, self.inside.how.idle_ms)
+    match self.open() {
+      ok(l) -> pool.give(lease, l)
+      err(e) -> {
+        pool.give(lease, none)
+        return e
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ for the generated code
+
+  // The beginning of a call: its arguments come after it.
+  fn begin(self, method: String, oneway: Bool) -> Writer {
+    var w = writer(self.inside.how.protocol)
+    let number = self.inside.count.add(1) & 2147483647
+    w.envelope(self.service == "" ? method : "{self.service}:{method}", oneway ? 4 : 1, number)
+    w
+  }
+
+  // Sends a call and gives the answer, as far as its struct.
+  fn ask(self, method: String, w: Writer) -> Reader! {
+    let me = self
+    self.around(method, fn() -> Reader! { me.ask_once(method, w) })
+  }
+
+  // Sends a call that has no answer.
+  fn tell(self, method: String, w: Writer) -> ! {
+    let me = self
+    let _ = self.around(method, fn() -> Reader! {
+      let _ = me.exchange(method, w, true)
+      reader("".to_bytes(), "binary")?
+    })
+  }
+
+  // A failure without what is secret in this client.
+  fn hide(self, e: Error) -> Error {
+    var secrets: List[String] = []
+    for value in self.inside.how.headers.values() {
+      // The server may repeat a part: the token without its "Bearer".
+      secrets.push(value)
+      for word in value.split(" ") {
+        secrets.push(word)
+      }
+    }
+    hidden(e, secrets)
+  }
+
+  // ------------------------------------------------------------ inner steps
+
+  private fn around(self, method: String, call: fn() -> Reader!) -> Reader! {
+    var next = call
+    let layers = self.inside.how.around
+    var i = layers.len() - 1
+    while i >= 0 {
+      let layer = layers[i]
+      let inner = next
+      next = fn() -> Reader! { layer.run(method, inner) }
+      i -= 1
+    }
+    next()
+  }
+
+  private fn ask_once(self, method: String, w: Writer) -> Reader! {
+    let limits = self.inside.how.limits
+    let back = self.exchange(method, w, false)
+    var opened = open_message(back, self.inside.how.protocol, limits)
+    let e = opened.envelope
+    if e.sequence != w.number {
+      return problem(failures.WrongSequence, "thrift: {method}: the answer is to another call")
+    }
+    if e.sort == 3 {
+      var r = opened.reader
+      let why = r.read_problem(method)
+      return self.hide(why)
+    }
+    if e.name != w.called and "{self.service}:{e.name}" != w.called {
+      return problem(failures.WrongMethod, "thrift: {method}: the answer is to another method")
+    }
+    if e.sort != 2 {
+      return problem(failures.WrongMessage, "thrift: {method}: a message of type {e.sort} came instead of an answer")
+    }
+    opened.reader
+  }
+
+  // The bytes there and back.
+  private fn exchange(self, method: String, w: Writer, oneway: Bool) -> Bytes! {
+    let how = self.inside.how
+    let data = w.done()
+    if self.inside.place.url != "" {
+      return self.post(method, data) catch e {
+        return self.hide(e)
+      }
+    }
+
+    let deadline = time.now_ms() + how.timeout_ms
+    let pool = self.inside.pool
+    let lease = pool.take(deadline, how.idle_ms)
+    let went = self.over(method, lease.link, data, oneway, deadline) catch e {
+      pool.give(lease, none)
+      return e
+    }
+    // More than the answer came: nobody asked for it.
+    if went.link.waiting() > 0 {
+      went.link.close()
+      pool.give(lease, none)
+    } else {
+      pool.give(lease, went.link)
+    }
+    went.data
+  }
+
+  // One call over a connection, which is closed when anything fails: the
+  // answer could still come, and be taken for the next call's.
+  private fn over(self, method: String, waiting: Link?, data: Bytes, oneway: Bool, deadline: Int) -> Went! {
+    let link = match waiting {
+      some(l) -> l
+      none -> self.open()?
+    }
+    self.talk(method, link, data, oneway, deadline) catch e {
+      link.close()
+      return time.now_ms() >= deadline ? self.late(method) : e
+    }
+  }
+
+  private fn late(self, method: String) -> Error {
+    Unavailable("thrift: no answer to {method} from {self.inside.place.text()} within {self.inside.how.timeout_ms} ms")
+  }
+
+  private fn talk(self, method: String, first: Link, data: Bytes, oneway: Bool, deadline: Int) -> Went! {
+    let how = self.inside.how
+    var link = first
+    var p = Packet(data, how.transport, how.protocol)
+    if how.transport == framing.Headers {
+      p.header = HeaderFrame(zlib: how.zlib, headers: how.headers)
+    }
+    link.send(wrap(p)?, deadline)
+    if oneway {
+      return Went(link, "".to_bytes())
+    }
+    match link.reply(how.transport, how.protocol, deadline, how.limits) {
+      ok(some(back)) -> {
+        match how.on_headers {
+          some(f) -> f(method, back.header.headers)
+          none -> {}
+        }
+        Went(link, back.data)
+      }
+      ok(none) -> Unavailable("thrift: {self.inside.place.text()} closed the connection without an answer")
+      err(e) -> e
+    }
+  }
+
+  private fn open(self) -> Link! {
+    let place = self.inside.place
+    let ms = self.inside.how.connect_ms
+    if place.path != "" {
+      return Link(plain: net.connect_unix(place.path, ms)?)
+    }
+    if place.secure {
+      return Link(secure: tls.connect_using(place.host, place.port, self.inside.how.tls, ms)?)
+    }
+    if self.inside.how.tls.public_only {
+      return Link(plain: net.connect_public(place.host, place.port, ms)?)
+    }
+    Link(plain: net.connect_within(place.host, place.port, ms)?)
+  }
+
+  // ------------------------------------------------------------ HTTP
+
+  private fn post(self, method: String, data: Bytes) -> Bytes! {
+    let how = self.inside.how
+    var q = http.request().timeout(how.timeout_ms).connect_timeout(how.connect_ms).max_size(how.limits.max_message)
+    // An answer from another address isn't this server's, and a redirect
+    // would take the headers along.
+    q = q.without_redirecting().with_headers(how.headers).with_headers({"accept": "application/x-thrift"})
+    if how.tls.ca_file != "" {
+      q = q.with_ca(how.tls.ca_file)
+    }
+    if how.tls.cert != "" {
+      q = q.with_cert(how.tls.cert, how.tls.key)
+    }
+    if how.tls.public_only {
+      q = q.public_only()
+    }
+    let r = q.with_bytes(data, "application/x-thrift").send("POST", self.inside.place.url)
+    if r.code != 200 {
+      return Unavailable("thrift: {method}: {self.inside.place.text()} answered with HTTP {r.code}", {"code": "{r.code}"})
+    }
+    match how.on_headers {
+      some(f) -> {
+        var all: Map[String, String] = {}
+        for h in r.headers {
+          all[h.name] = h.value
+        }
+        f(method, all)
+      }
+      none -> {}
+    }
+    r.body.to_bytes()
+  }
+}
+
+private type Went {
+  link: Link
+  data: Bytes
+}
+
+// base64 of the same bytes, with stars for every `secret` in them.
+private fn starred(coded: String, secret: String) -> String {
+  let data = base64.decode(coded) ?? "".to_bytes()
+  let wanted = secret.to_bytes()
+  var out = data.to_list()
+  var from = 0
+  while true {
+    match data.slice(from, data.len()).find(wanted) {
+      some(at) -> {
+        for i in 0..wanted.len() {
+          out[from + at + i] = 42
+        }
+        from += at + wanted.len()
+      }
+      none -> break
+    }
+  }
+  base64.encode(out.to_bytes())
+}
+
+/*
+  Puts [hidden] where a failure repeats a secret: in its message, in its
+  fields, and in the bytes of an exception, where stars of the same length
+  keep its sizes right.
+*/
+private fn hidden(e: Error, secrets: List[String]) -> Error {
+  var message = e.message
+  var fields = e.fields
+  for s in secrets {
+    if s.len() < 4 {
+      continue
+    }
+    message = message.replace(s, "[hidden]")
+    for key, value in fields {
+      if key == "data" {
+        fields[key] = starred(value, s)
+      } else {
+        fields[key] = value.replace(s, "[hidden]")
+      }
+    }
+  }
+  match e.kind {
+    NotFound -> NotFound(message, fields)
+    Invalid -> Invalid(message, fields)
+    Unauthorized -> Unauthorized(message, fields)
+    Forbidden -> Forbidden(message, fields)
+    Conflict -> Conflict(message, fields)
+    Unavailable -> Unavailable(message, fields)
+    _ -> Failed(message, fields)
+  }
+}

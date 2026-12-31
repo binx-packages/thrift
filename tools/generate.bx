@@ -1,0 +1,46 @@
+/*
+  Makes BinX code from .thrift files.
+
+    binx run tools/generate.bx --out src shop.thrift orders.thrift
+
+  Copy this file into your project: it gives thrift.generate the two things
+  that the package has no permission for, reading and writing files.
+*/
+
+import fs
+import os
+import thrift
+
+fn main() -> ! {
+  var wanted = thrift.Wanted([])
+  var next = ""
+  for word in os.args() {
+    if next == "--out" {
+      wanted.out = word
+      next = ""
+    } else if next == "--include" {
+      wanted.folders.push(word)
+      next = ""
+    } else if word == "--out" or word == "--include" {
+      next = word
+    } else {
+      wanted.files.push(word)
+    }
+  }
+  if wanted.files.len() == 0 or next != "" {
+    print("binx run tools/generate.bx [--out folder] [--include folder] shop.thrift ...")
+    os.exit(2)
+  }
+
+  let made = thrift.generate(wanted, fn(path) => fs.read(path), fn(path, text) => fs.write(path, text)) catch e {
+    print(e.message)
+    os.exit(1)
+    return
+  }
+  for w in made.warnings {
+    print("warning: {w}")
+  }
+  for path in made.files {
+    print(path)
+  }
+}

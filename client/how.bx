@@ -1,0 +1,108 @@
+/*
+  A client's settings, and what its address says.
+*/
+
+import tls
+import transports.framing.{Transport}
+import wire.kinds.{Protocol}
+import wire.limits.{Limits, check_limits}
+import wire.reader.{Reader}
+
+// What runs around each call.
+type Layer {
+  run: fn(String, fn() -> Reader!) -> Reader!
+}
+
+type How {
+  protocol: Protocol = kinds.Binary
+  transport: Transport = framing.Framed
+  zlib: Bool = false
+  timeout_ms: Int = 30_000
+  connect_ms: Int = 10_000
+  most: Int = 10
+  idle_ms: Int = 60_000
+  limits: Limits = Limits()
+  tls: tls.Client = tls.Client("", "", "", [])
+  #[Sensitive]
+  headers: Map[String, String] = {}
+  on_headers: (fn(String, Map[String, String]))? = none
+  around: List[Layer] = []
+
+  // The settings, if they can be right.
+  fn checked(self) -> How! {
+    check_limits(self.limits)
+    if self.timeout_ms < 1 or self.connect_ms < 1 or self.idle_ms < 1 or self.most < 1 {
+      return Invalid("thrift: a time or a number of connections is below 1: give each one a number above it")
+    }
+    if self.protocol == kinds.SimpleJson {
+      return Invalid("thrift: simple JSON is only for writing: a client uses \"binary\", \"compact\" or \"json\"")
+    }
+    if (self.tls.cert == "") != (self.tls.key == "") {
+      return Invalid("thrift: a client's certificate needs both its file and its private key's file")
+    }
+    self
+  }
+
+  fn place(self, address: String) -> Place! {
+    let place = read_address(address)
+    if place.url != "" {
+      return place
+    }
+    if self.transport == framing.Http {
+      return Invalid("thrift: the http transport needs an address that begins with http:// or https://")
+    }
+    let headers = self.transport == framing.Headers
+    if not headers and (self.headers.len() > 0 or self.zlib) {
+      return Invalid("thrift: headers and zlib need .transport(\"header\"), or headers an http:// address")
+    }
+    if headers and self.protocol != kinds.Binary and self.protocol != kinds.Compact {
+      return Invalid("thrift: the header transport carries \"binary\" and \"compact\" only")
+    }
+    if not place.secure and (self.tls.ca_file != "" or self.tls.cert != "") {
+      return Invalid("thrift: a certificate is of no use without TLS: write tls://{address}")
+    }
+    place
+  }
+}
+
+// Where the server is.
+type Place {
+  host: String = ""
+  port: Int = 0
+  secure: Bool = false
+  // A Unix socket's path, or a URL: then there is no host.
+  path: String = ""
+  url: String = ""
+
+  fn text(self) -> String {
+    if self.path != "" {
+      return self.path
+    }
+    self.url == "" ? "{self.host}:{self.port}" : self.url
+  }
+}
+
+private fn read_address(address: String) -> Place! {
+  if address.starts_with("http://") or address.starts_with("https://") {
+    return Place(url: address, secure: address.starts_with("https://"))
+  }
+  if address.starts_with("unix:") {
+    let path = address.slice(5, address.len())
+    if path == "" {
+      return Invalid("thrift: a Unix socket's address is unix:/its/path")
+    }
+    return Place(path: path)
+  }
+  let secure = address.starts_with("tls://")
+  let rest = secure ? address.slice(6, address.len()) : address
+  let colon = rest.find_last(":") ?? -1
+  let port = rest.slice(colon + 1, rest.len()).to_int() ?? 0
+  var host = rest.slice(0, colon < 0 ? 0 : colon)
+  if host.starts_with("[") and host.ends_with("]") {
+    host = host.slice(1, host.len() - 1)
+  }
+  if host == "" or port < 1 or port > 65535 or host.contains("/") {
+    return Invalid("thrift: \"{address}\" isn't an address: write host:9090, tls://host:9090, unix:/path or http://host/path")
+  }
+  Place(host: host, port: port, secure: secure)
+}

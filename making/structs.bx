@@ -1,0 +1,388 @@
+/*
+  Enums, structs, unions and exceptions as BinX types, with the functions
+  that write and read them.
+*/
+
+import idl.model.{EnumDef, FieldDef, StructDef}
+import making.constants.{Spot}
+import making.exceptions
+import making.names.{Taken, snake}
+import making.program.{Shape}
+import making.writing.{Code, kind_of}
+
+// The methods that a generated type has: no field is called like them.
+let METHODS = ["encode", "encode_as", "json", "failure"]
+
+// Everything about a field that the code below needs.
+type Field {
+  def: FieldDef
+  name: String
+  shape: Shape
+  // Its type in BinX, with the ? if it can be missing.
+  text: String
+  optional: Bool
+  // The code of its default; "" for none, which only a required one has.
+  given: String
+}
+
+extend Code {
+  // The fields' names in BinX, in the struct's order.
+  fn field_names(self, s: StructDef) -> List[String] {
+    var taken = Taken()
+    for m in METHODS {
+      let _ = taken.new(m)
+    }
+    var out: List[String] = []
+    for f in s.fields {
+      let name = taken.new(snake(f.name))
+      out.push(name)
+    }
+    out
+  }
+
+  fn fields_of(self, file: Int, s: StructDef) -> List[Field]! {
+    let names = self.field_names(s)
+    var out: List[Field] = []
+    for i, f in s.fields {
+      let shape = self.program.shape(file, f.kind)
+      let needed = f.need == model.Required
+      var given = ""
+      match f.value {
+        some(v) -> given = self.value(shape, v, Spot(file, f.line))
+        none -> {}
+      }
+      var optional = f.need == model.Optional
+      if not needed and given == "" {
+        // A struct has no "nothing" of its own, and an enum only if it
+        // has a value 0.
+        given = optional ? "none" : self.zero(shape)
+        optional = given == "none"
+      }
+      let text = "{self.type_text(shape)}{optional ? "?" : ""}"
+      out.push(Field(def: f, name: names[i], shape: shape, text: text, optional: optional, given: given))
+    }
+    out
+  }
+
+  // What a field holds before it gets a value.
+  fn zero(self, shape: Shape) -> String {
+    match shape {
+      BaseShape(_, name) -> match name {
+        "string", "uuid" -> "\"\""
+        "binary" -> "\"\".to_bytes()"
+        "bool" -> "false"
+        "double" -> "0.0"
+        _ -> "0"
+      }
+      EnumShape(file, at) -> {
+        let e = self.program.enum_of(file, at)
+        for v in e.values {
+          if v.number == 0 {
+            return self.reach(file, self.program.names[file].cases["{e.name}.{v.name}"] ?? "")
+          }
+        }
+        "none"
+      }
+      StructShape(_, _) -> "none"
+      ListShape(_) -> "[]"
+      SetShape(_) -> "[]"
+      MapShape(key, _) -> self.plain_key(key) ? "\{}" : "[]"
+    }
+  }
+
+  // ------------------------------------------------------------ enums
+
+  var fn enumeration(self, e: EnumDef) {
+    let own = self.own()
+    let name = own.types[e.name] ?? ""
+    let stem = own.stems[e.name] ?? ""
+    let unlisted = own.cases["{e.name}."] ?? ""
+    var numbers: List[Int] = []
+
+    self.line("")
+    self.doc(e.doc)
+    self.begin("enum {name}")
+    for v in e.values {
+      self.doc(v.doc)
+      self.line(own.cases["{e.name}.{v.name}"] ?? "")
+    }
+    self.line("// A number that this program doesn't know.")
+    self.line("{unlisted}(number: Int)")
+
+    self.line("")
+    self.begin("fn number(self) -> Int")
+    self.begin("match self")
+    for v in e.values {
+      self.line("{own.cases["{e.name}.{v.name}"] ?? ""} -> {v.number}")
+    }
+    self.line("{unlisted}(n) -> n")
+    self.end()
+    self.end()
+
+    self.line("")
+    self.line("// As the .thrift file calls it.")
+    self.begin("fn name(self) -> String")
+    self.begin("match self")
+    for v in e.values {
+      self.line("{own.cases["{e.name}.{v.name}"] ?? ""} -> \"{v.name}\"")
+    }
+    self.line("{unlisted}(n) -> \"\{n}\"")
+    self.end()
+    self.end()
+    self.end()
+
+    self.line("")
+    self.begin("fn {stem}_from_number(n: Int) -> {name}")
+    self.begin("match n")
+    for v in e.values {
+      if not numbers.contains(v.number) {
+        numbers.push(v.number)
+        self.line("{v.number} -> {own.cases["{e.name}.{v.name}"] ?? ""}")
+      }
+    }
+    self.line("_ -> {unlisted}(n)")
+    self.end()
+    self.end()
+
+    self.line("")
+    self.begin("fn {stem}_from_name(name: String) -> {name}?")
+    self.begin("match name")
+    for v in e.values {
+      self.line("\"{v.name}\" -> {own.cases["{e.name}.{v.name}"] ?? ""}")
+    }
+    self.line("_ -> none")
+    self.end()
+    self.end()
+  }
+
+  // ------------------------------------------------------------ the type
+
+  // The type itself. `hidden`: only for this file (a method's arguments).
+  var fn declare(self, s: StructDef, hidden: Bool) -> ! {
+    let name = self.own().types[s.name] ?? ""
+    self.line("")
+    self.doc(s.doc)
+    if s.family == model.Union {
+      self.begin("enum {name}")
+      for f in s.fields {
+        self.doc(f.doc)
+        let shape = self.program.shape(self.file, f.kind)
+        self.line("{self.own().cases["{s.name}.{f.name}"] ?? ""}({snake(f.name)}: {self.type_text(shape)})")
+      }
+      self.line("// A field that this program doesn't know, by its number.")
+      self.line("{self.own().cases["{s.name}."] ?? ""}(id: Int)")
+    } else {
+      self.begin("{hidden ? "private " : ""}type {name}")
+      for f in self.fields_of(self.file, s)? {
+        self.doc(f.def.doc)
+        self.line("{f.name}: {f.text}{f.given == "" ? "" : " = {f.given}"}")
+      }
+    }
+    if not hidden {
+      self.encoders(s)
+    }
+    if s.family == model.Exception {
+      self.failing(s)
+    }
+    self.end()
+  }
+
+  // The methods that give the bytes.
+  private var fn encoders(self, s: StructDef) {
+    self.line("")
+    self.line("// Its bytes in the binary protocol.")
+    self.begin("fn encode(self) -> Bytes!")
+    self.line("self.encode_as(\"binary\")")
+    self.end()
+    self.line("")
+    self.begin("fn encode_as(self, protocol: thrift.Protocol) -> Bytes!")
+    self.line("var w = thrift.writer(protocol)")
+    self.line("w.write_{self.method_name(self.file, s.name)}(self)")
+    self.line("w.done()")
+    self.end()
+    self.line("")
+    self.line("// JSON with the fields' names, for people and other programs.")
+    self.begin("fn json(self) -> String!")
+    self.line("self.encode_as(\"simple json\")?.to_string_lossy()")
+    self.end()
+  }
+
+  // The functions that make it from bytes.
+  var fn decoders(self, s: StructDef) {
+    let name = self.own().types[s.name] ?? ""
+    let stem = self.own().stems[s.name] ?? ""
+    self.line("")
+    self.begin("fn decode_{stem}(data: Bytes) -> {name}!")
+    self.line("read_{stem}(thrift.reader(data, \"binary\")?)")
+    self.end()
+    self.line("")
+    self.begin("fn decode_{stem}_as(data: Bytes, protocol: thrift.Protocol) -> {name}!")
+    self.line("read_{stem}(thrift.reader(data, protocol)?)")
+    self.end()
+    self.line("")
+    self.line("// From a reader with limits of your own: thrift.reader_with(...).")
+    self.begin("fn read_{stem}(from: thrift.Reader) -> {name}!")
+    self.line("var r = from")
+    self.line("let v = r.read_{self.method_name(self.file, s.name)}()")
+    self.line("r.finish()")
+    self.line("v")
+    self.end()
+  }
+
+  // ------------------------------------------------------------ writing
+
+  // The method of thrift.Writer.
+  var fn writer(self, s: StructDef) -> ! {
+    let name = self.own().types[s.name] ?? ""
+    self.count = 0
+    self.line("")
+    self.begin("var fn write_{self.method_name(self.file, s.name)}(self, v: {name})")
+    self.line("let was = self.open()")
+    if s.family == model.Union {
+      self.begin("match v")
+      for f in s.fields {
+        let shape = self.program.shape(self.file, f.kind)
+        self.begin("{self.own().cases["{s.name}.{f.name}"] ?? ""}(x) ->")
+        self.put_field(f, shape, "x")
+        self.end()
+      }
+      self.line("{self.own().cases["{s.name}."] ?? ""}(id) -> self.refuse(\"{s.name}: this program doesn't know its field \{id}\")")
+      self.end()
+    } else {
+      for f in self.fields_of(self.file, s)? {
+        if f.optional {
+          self.begin("match v.{f.name}")
+          self.begin("some(x) ->")
+          self.put_field(f.def, f.shape, "x")
+          self.end()
+          self.line("none -> \{}")
+          self.end()
+        } else {
+          self.put_field(f.def, f.shape, "v.{f.name}")
+        }
+      }
+    }
+    self.line("self.close(was)")
+    self.end()
+  }
+
+  private var fn put_field(self, f: FieldDef, shape: Shape, value: String) {
+    match shape {
+      BaseShape(kind, name) -> {
+        if name == "bool" {
+          self.line("self.bool_field({f.id}, \"{f.name}\", {value})")
+          return
+        }
+      }
+      _ -> {}
+    }
+    self.line("self.field({kind_of(shape)}, {f.id}, \"{f.name}\")")
+    self.put(shape, value)
+  }
+
+  // ------------------------------------------------------------ reading
+
+  // The method of thrift.Reader.
+  var fn reader(self, s: StructDef) -> ! {
+    let name = self.own().types[s.name] ?? ""
+    self.count = 0
+    self.line("")
+    self.begin("var fn read_{self.method_name(self.file, s.name)}(self) -> {name}!")
+    if s.family == model.Union {
+      self.union_reader(s, name)
+    } else {
+      self.struct_reader(s, name)
+    }
+    self.end()
+  }
+
+  private var fn struct_reader(self, s: StructDef, name: String) -> ! {
+    let fields = self.fields_of(self.file, s)
+    self.line("let was = self.open({16 + 16 * fields.len()})")
+
+    // With a required field that has no default, there is no value to begin
+    // with: each field waits in a variable, f0, f1, ...
+    var whole = true
+    for f in fields {
+      whole = whole and f.given != ""
+    }
+    if whole {
+      self.line("var v = {name}()")
+    } else {
+      for i, f in fields {
+        let zero = f.given == "" ? self.zero(f.shape) : f.given
+        let missing = f.given == "" and zero == "none"
+        self.line("var f{i}: {f.text}{missing ? "?" : ""} = {zero}")
+      }
+    }
+    for at in 0..(fields.len() + 59) / 60 {
+      self.line("var seen{at} = 0")
+    }
+
+    self.begin("while true")
+    self.line("let f = self.field()")
+    self.begin("match f")
+    self.line("0 -> break")
+    for i, f in fields {
+      self.begin("{f.def.id * 32 + kind_of(f.shape)} ->")
+      self.line("seen{i / 60} = self.once(seen{i / 60}, {1 << i % 60})")
+      let x = self.get(f.shape, false)
+      self.line(whole ? "v.{f.name} = {x}" : "f{i} = {x}")
+      self.end()
+    }
+    self.line("_ -> self.skip(f)")
+    self.end()
+    self.end()
+    self.line("self.close(was)")
+
+    var parts: List[String] = []
+    for i, f in fields {
+      let waits = f.given == "" and self.zero(f.shape) == "none"
+      parts.push("{f.name}: {waits ? "r{i}" : "f{i}"}")
+      if waits {
+        self.begin("let r{i} = match f{i}")
+        self.line("some(x) -> x")
+        self.line("none -> return self.missing(\"{s.name}\", \"{f.def.name}\")")
+        self.end()
+      } else if f.def.need == model.Required {
+        self.begin("if seen{i / 60} & {1 << i % 60} == 0")
+        self.line("return self.missing(\"{s.name}\", \"{f.def.name}\")")
+        self.end()
+      }
+    }
+    self.line(whole ? "v" : "{name}({parts.join(", ")})")
+  }
+
+  private var fn union_reader(self, s: StructDef, name: String) -> ! {
+    self.line("let was = self.open(48)")
+    self.line("var got: {name}? = none")
+    self.line("var count = 0")
+    self.begin("while true")
+    self.line("let f = self.field()")
+    self.begin("match f")
+    self.line("0 -> break")
+    for f in s.fields {
+      let shape = self.program.shape(self.file, f.kind)
+      self.begin("{f.id * 32 + kind_of(shape)} ->")
+      let x = self.get(shape, false)
+      self.line("let x = {x}")
+      self.line("got = {self.own().cases["{s.name}.{f.name}"] ?? ""}(x)")
+      self.end()
+    }
+    self.begin("_ ->")
+    self.line("self.skip(f)")
+    self.line("got = {self.own().cases["{s.name}."] ?? ""}(f >> 5)")
+    self.end()
+    self.end()
+    self.line("count += 1")
+    self.end()
+    self.line("self.close(was)")
+    self.begin("if count == 1")
+    self.begin("match got")
+    self.line("some(v) -> return v")
+    self.line("none -> \{}")
+    self.end()
+    self.end()
+    self.line("self.wrong(\"{s.name} with \{count} fields: a union has one\")")
+  }
+}

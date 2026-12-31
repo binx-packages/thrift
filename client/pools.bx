@@ -1,0 +1,136 @@
+/*
+  The connections of a client. Every process that has the client shares
+  them: each connection carries one call at a time, and waits here for the
+  next.
+*/
+
+import process
+import shared
+import time
+import transports.links.{Link}
+
+type Pool {
+  // Connections that came back from a call.
+  idle: Channel[Back]
+  // Who has a connection now: a place is given back when its process ended
+  // without doing it.
+  busy: shared.Table[Int, Process]
+  count: shared.Number
+  // How many wait in `idle`.
+  waiting: shared.Number
+  closed: shared.Number
+  most: Int
+
+  /*
+    A connection that is still good, or none for a place to open one in.
+    `idle_ms`: how old a waiting one may be.
+  */
+  fn take(self, deadline: Int, idle_ms: Int) -> Lease! {
+    while true {
+      if self.closed.get() == 1 {
+        return Unavailable("thrift: the client was closed")
+      }
+
+      // One that waits comes first.
+      let key = self.count.add(1)
+      match self.idle.receive_within(0).value() {
+        some(Good(link, since)) -> return self.again(key, link, time.now_ms() - since < idle_ms)
+        _ -> {}
+      }
+
+      // Then a new one, if there may be one more.
+      self.busy.put(key, process.current())
+      if self.taken() <= self.most {
+        return Lease(key, none)
+      }
+      self.busy.forget(key)
+
+      // Then one that somebody gives back.
+      let left = deadline - time.now_ms()
+      if left <= 0 {
+        return Unavailable("thrift: all {self.most} connections are busy (.connections(n) allows more)")
+      }
+      match self.idle.receive_within(left < 200 ? left : 200).value() {
+        some(Good(link, since)) -> return self.again(key, link, time.now_ms() - since < idle_ms)
+        _ -> self.sweep()
+      }
+    }
+  }
+
+  // A connection for its next call, if the server didn't close it since.
+  private fn again(self, key: Int, link: Link, young: Bool) -> Lease {
+    self.busy.put(key, process.current())
+    self.waiting.add(-1)
+    if young and link.quiet() {
+      link.keep()
+      return Lease(key, link)
+    }
+    link.close()
+    Lease(key, none)
+  }
+
+  // Connections in use and waiting.
+  private fn taken(self) -> Int {
+    self.busy.len() + self.waiting.get()
+  }
+
+  // Frees the places of processes that ended in the middle of a call.
+  private fn sweep(self) {
+    for key in self.busy.keys() {
+      match self.busy.get(key) {
+        some(p) -> {
+          if process.ended(p) {
+            let _ = self.busy.forget(key)
+          }
+        }
+        none -> {}
+      }
+    }
+  }
+
+  // The call is over. `link`: its connection, if it can carry another.
+  fn give(self, lease: Lease, link: Link?) {
+    match link {
+      some(l) -> {
+        if self.closed.get() == 1 {
+          l.close()
+        } else {
+          self.waiting.add(1)
+          self.idle.send(Good(l, time.now_ms()))
+        }
+      }
+      none -> self.idle.send(Free)
+    }
+    let _ = self.busy.forget(lease.key)
+  }
+
+  fn close(self) {
+    self.closed.set(1)
+    while true {
+      match self.idle.receive_within(0).value() {
+        some(Good(link, _)) -> {
+          self.waiting.add(-1)
+          link.close()
+        }
+        some(Free) -> {}
+        none -> break
+      }
+    }
+  }
+}
+
+private enum Back {
+  // It can carry another call. `since`: when the last one ended.
+  Good(link: Link, since: Int)
+  // It broke: there is a place for a new one.
+  Free
+}
+
+type Lease {
+  key: Int
+  link: Link?
+}
+
+fn pool(most: Int) -> Pool {
+  Pool(channel(), shared.table(), shared.number(0), shared.number(0), shared.number(0), most)
+}

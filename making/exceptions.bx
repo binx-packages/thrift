@@ -1,0 +1,73 @@
+/*
+  An exception is a type like a struct, and a failure too: `failure` makes
+  the one from the other, and `..._of` finds it back in a failure.
+*/
+
+import idl.model.{Note, StructDef}
+import making.structs
+import making.writing.{Code}
+
+// The kinds of failure that BinX has.
+let FAILURES = ["NotFound", "Invalid", "Unauthorized", "Forbidden", "Conflict", "Unavailable", "Failed"]
+
+extend Code {
+  var fn exception(self, s: StructDef) {
+    let name = self.own().types[s.name] ?? ""
+    let stem = self.own().stems[s.name] ?? ""
+    let full = "{self.program.modules[self.file]}.{s.name}"
+
+    self.line("")
+    self.line("// The {s.name} in a failure, when that's what it is.")
+    self.begin("fn {stem}_of(e: Error) -> {name}?")
+    self.begin("match thrift.exception_in(e, \"{full}\")")
+    self.line("some(data) -> (decode_{stem}(data) catch _ \{ none })")
+    self.line("none -> none")
+    self.end()
+    self.end()
+  }
+
+  // The method that makes a failure of it.
+  var fn failing(self, s: StructDef) -> ! {
+    let full = "{self.program.modules[self.file]}.{s.name}"
+    self.line("")
+    self.line("// As a failure, to return from a function.")
+    self.begin("fn failure(self) -> Error")
+    self.line("var w = thrift.writer(\"binary\")")
+    self.line("w.write_{self.method_name(self.file, s.name)}(self)")
+    self.line("thrift.exception(\"{kind_for(s)}\", {self.message(s)?}, \"{full}\", w)")
+    self.end()
+  }
+
+  // The failure's message: the field that (message = "...") names, or one
+  // called message, or else the exception's name.
+  private fn message(self, s: StructDef) -> String! {
+    let wanted = note(s.notes, "message") ?? "message"
+    for f in self.fields_of(self.file, s)? {
+      match f.shape {
+        BaseShape(_, kind) -> {
+          if f.def.name == wanted and kind == "string" {
+            return f.optional ? "self.{f.name} ?? \"{s.name}\"" : "self.{f.name}"
+          }
+        }
+        _ -> {}
+      }
+    }
+    "\"{s.name}\""
+  }
+}
+
+private fn note(notes: List[Note], name: String) -> String? {
+  for n in notes {
+    if n.name == name {
+      return n.value
+    }
+  }
+  none
+}
+
+// The kind of failure: (binx.kind = "Conflict"), or the exception's name
+// if it's one of them, or else Failed.
+private fn kind_for(s: StructDef) -> String {
+  let wanted = note(s.notes, "binx.kind") ?? s.name
+  FAILURES.contains(wanted) ? wanted : "Failed"
+}

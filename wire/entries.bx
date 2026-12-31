@@ -1,0 +1,9 @@
+/*
+  A map whose keys are neither numbers nor texts (a map from structs, from
+  binary values, from doubles) is a list of these in BinX.
+*/
+
+type Entry[K, V] {
+  key: K
+  value: V
+}

@@ -1,0 +1,138 @@
+/*
+  From a call's bytes to its answer's, whatever they came over.
+*/
+
+import calls.failures.{problem, problem_of}
+import calls.services.{Around, Call, Method, Service}
+import wire.kinds.{Protocol}
+import wire.limits.{Limits}
+import wire.reader.{Envelope, Reader, open_message}
+import wire.writer.{Writer, writer}
+
+let CALL = 1
+let REPLY = 2
+let EXCEPTION = 3
+let ONEWAY = 4
+
+// Everything that a call can be for.
+type Desk {
+  // "get" and "Shop:get" -> its method, by its place in `methods`.
+  places: Map[String, Int] = {}
+  methods: List[Method] = []
+  owners: List[String] = []
+  around: List[Around] = []
+  limits: Limits = Limits()
+  old: Bool = false
+  // Whether clients read what a Failed or an Unavailable says.
+  open_failures: Bool = false
+  on_failure: (fn(Call, Error))? = none
+
+  /*
+    A service's methods, under their names and as "Shop:get" for clients
+    that share a connection. `plain`: only this service has them without
+    its name.
+  */
+  var fn add(self, s: Service, plain: Bool) -> ! {
+    for m in s.methods {
+      let full = "{s.name}:{m.name}"
+      if self.places.has(full) {
+        return Conflict("thrift: the server has two services called {s.name}")
+      }
+      self.places[full] = self.methods.len()
+      if plain {
+        self.places[m.name] = self.methods.len()
+      }
+      self.methods.push(m)
+      self.owners.push(s.name)
+    }
+  }
+
+  /*
+    The answer to one message; none for a call that wants none. A failure
+    is a message that can't be understood: nothing can be answered, and
+    the connection is of no more use.
+  */
+  fn answer(self, data: Bytes, protocol: Protocol, about: Call) -> Bytes?! {
+    let opened = open_message(data, protocol, self.limits)
+    let e = opened.envelope
+    if e.sort != CALL and e.sort != ONEWAY {
+      return some_bytes(self.refusal(e, protocol, problem(failures.WrongMessage, "a message of type {e.sort}, which isn't a call"))?)
+    }
+    let place = self.places[e.name] ?? -1
+    if place < 0 {
+      let why = problem(failures.UnknownMethod, "unknown method {e.name}")
+      return e.sort == ONEWAY ? none : some_bytes(self.refusal(e, protocol, why)?)
+    }
+
+    let m = self.methods[place]
+    var call = about
+    call.service = self.owners[place]
+    call.method = m.name
+    call.oneway = m.oneway
+    call.protocol = protocol
+
+    var w = writer(protocol)
+    w.envelope(e.name, REPLY, e.sequence)
+    // A client that doesn't expect an answer would take it for the answer
+    // to its next call.
+    let silent = m.oneway or e.sort == ONEWAY
+    match self.finished(m, call, opened.reader, w) {
+      ok(b) -> silent ? none : b
+      err(x) -> {
+        self.tell(call, x)
+        silent ? none : some_bytes(self.refusal(e, protocol, self.seen(x))?)
+      }
+    }
+  }
+
+  private fn finished(self, m: Method, call: Call, r: Reader, w: Writer) -> Bytes! {
+    let got = self.run(m, call, r, w)
+    got.done()
+  }
+
+  private fn run(self, m: Method, call: Call, r: Reader, w: Writer) -> Writer! {
+    var next = fn(c: Call) -> Writer! { m.run(c, r, w) }
+    var i = self.around.len() - 1
+    while i >= 0 {
+      let layer = self.around[i]
+      let inner = next
+      next = fn(c: Call) -> Writer! { layer.run(c, inner) }
+      i -= 1
+    }
+    next(call)
+  }
+
+  private fn tell(self, call: Call, e: Error) {
+    match self.on_failure {
+      some(f) -> f(call, e)
+      none -> {}
+    }
+  }
+
+  /*
+    What a client learns about a failure. A kind that is about the call
+    (NotFound, Invalid, ...) keeps its message. Failed and Unavailable are
+    about the server, and may name a table, a host or a file.
+  */
+  private fn seen(self, e: Error) -> Error {
+    if (e.fields["call"] ?? "") == "refused" {
+      return e
+    }
+    let hidden = match e.kind {
+      Failed, Unavailable -> not self.open_failures
+      _ -> false
+    }
+    problem(failures.Internal, hidden ? "internal error" : e.message)
+  }
+
+  private fn refusal(self, e: Envelope, protocol: Protocol, why: Error) -> Bytes! {
+    var w = writer(protocol)
+    w.envelope(e.name, EXCEPTION, e.sequence)
+    w.write_problem(problem_of(why) ?? failures.Internal, why.message)
+    w.done()
+  }
+}
+
+private fn some_bytes(b: Bytes) -> Bytes? {
+  b
+}

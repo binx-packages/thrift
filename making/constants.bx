@@ -1,0 +1,333 @@
+/*
+  Constants and default values as BinX code. A name of another constant is
+  replaced with that constant's own value, so nothing is worked out when
+  the program runs.
+*/
+
+import idl.model.{ConstPair, ConstValue, StructDef}
+import making.names.{literal}
+import making.program.{Shape}
+import making.structs
+import making.writing.{Code}
+import wire.uuids.{uuid_bytes}
+
+// Where a value stands: in which file, and for a message at which line.
+type Spot {
+  file: Int
+  line: Int
+  steps: Int = 0
+}
+
+extend Code {
+  // Why a value can't be right, with its place.
+  private fn unfit(self, spot: Spot, why: String) -> Error {
+    Invalid("{self.program.files[spot.file].path}:{spot.line}: {why}")
+  }
+
+  // The code for a value of a type.
+  fn value(self, shape: Shape, given: ConstValue, spot: Spot) -> String! {
+    if spot.steps > 60 {
+      return self.unfit(spot, "a constant that is made of itself")
+    }
+    match given {
+      NameValue(name, line) -> return self.named(shape, name, Spot(spot.file, line, spot.steps + 1))
+      _ -> {}
+    }
+    let inner = Spot(spot.file, spot.line, spot.steps + 1)
+    match shape {
+      BaseShape(_, name) -> self.base(name, given, spot)
+      EnumShape(file, at) -> {
+        match given {
+          WholeValue(n) -> {
+            let e = self.program.enum_of(file, at)
+            for v in e.values {
+              if v.number == n {
+                return self.case_text(file, "{e.name}.{v.name}")
+              }
+            }
+            self.unfit(spot, "{e.name} has no value {n}")
+          }
+          _ -> self.unfit(spot, "an enum's value is a name, as Status.PAID")
+        }
+      }
+      StructShape(file, at) -> self.whole(file, self.program.struct_of(file, at), given, inner)
+      ListShape(item) -> self.list_text(item, given, inner)
+      SetShape(item) -> self.list_text(item, given, inner)
+      MapShape(key, of) -> {
+        let pairs = pairs_of(given) catch _ {
+          return self.unfit(spot, "a map is written \{\"key\": value}")
+        }
+        let plain = self.plain_key(key)
+        var out: List[String] = []
+        var keys: List[String] = []
+        for p in pairs {
+          let k = self.key_value(key, p.key, inner)
+          if keys.contains(k) {
+            return self.unfit(spot, "the key {k} is there twice")
+          }
+          keys.push(k)
+          let v = self.value(of, p.value, inner)
+          out.push(plain ? "{k}: {v}" : "thrift.Entry({k}, {v})")
+        }
+        if plain { "\{{out.join(", ")}}" } else { "[{out.join(", ")}]" }
+      }
+    }
+  }
+
+  // An enum as a Map's key is its number.
+  private fn key_value(self, key: Shape, given: ConstValue, spot: Spot) -> String! {
+    match key {
+      EnumShape(file, at) -> {
+        let e = self.program.enum_of(file, at)
+        let text = self.value(key, given, spot)
+        for v in e.values {
+          if text == self.case_text(file, "{e.name}.{v.name}") {
+            return "{v.number}"
+          }
+        }
+        self.unfit(spot, "{e.name} has no such value")
+      }
+      _ -> self.value(key, given, spot)
+    }
+  }
+
+  private fn case_text(self, file: Int, key: String) -> String {
+    self.reach(file, self.program.names[file].cases[key] ?? "")
+  }
+
+  private fn list_text(self, item: Shape, given: ConstValue, spot: Spot) -> String! {
+    let items = match given {
+      ListValue(l) -> l
+      MapValue(pairs) -> {
+        if pairs.len() > 0 {
+          return self.unfit(spot, "a list is written [1, 2]")
+        }
+        []
+      }
+      _ -> return self.unfit(spot, "a list is written [1, 2]")
+    }
+    var out: List[String] = []
+    for i in items {
+      out.push(self.value(item, i, spot)?)
+    }
+    "[{out.join(", ")}]"
+  }
+
+  // A struct is written as a map from its fields' names.
+  private fn whole(self, file: Int, s: StructDef, given: ConstValue, spot: Spot) -> String! {
+    let pairs = pairs_of(given) catch _ {
+      return self.unfit(spot, "{s.name} is written \{\"field\": value}")
+    }
+    var out: List[String] = []
+    var given_names: List[String] = []
+    let names = self.field_names(s)
+    for p in pairs {
+      let name = match p.key {
+        TextValue(t) -> t
+        _ -> return self.unfit(spot, "a field's name in {s.name} is a text")
+      }
+      var found = -1
+      for i, f in s.fields {
+        if f.name == name {
+          found = i
+        }
+      }
+      if found < 0 {
+        return self.unfit(spot, "{s.name} has no field {name}")
+      }
+      if given_names.contains(name) {
+        return self.unfit(spot, "{name} is there twice")
+      }
+      given_names.push(name)
+      let shape = self.program.shape(file, s.fields[found].kind)
+      let v = self.value(shape, p.value, spot)
+      if s.family == model.Union {
+        out.push("{self.case_text(file, "{s.name}.{name}")}({v})")
+      } else {
+        out.push("{names[found]}: {v}")
+      }
+    }
+    if s.family == model.Union {
+      if out.len() != 1 {
+        return self.unfit(spot, "{s.name} is a union: give it one field")
+      }
+      return out[0]
+    }
+    for f in s.fields {
+      match f.value {
+        some(_) -> {}
+        none -> {
+          if f.need == model.Required and not given_names.contains(f.name) {
+            return self.unfit(spot, "{s.name} needs {f.name}")
+          }
+        }
+      }
+    }
+    "{self.struct_name(file, s)}({out.join(", ")})"
+  }
+
+  // The value that a name stands for: another constant's, or an enum's.
+  private fn named(self, shape: Shape, name: String, spot: Spot) -> String! {
+    // Status.PAID, shared.Status.PAID
+    match name.find_last(".") {
+      some(dot) -> {
+        let owner = name.slice(0, dot)
+        let value = name.slice(dot + 1, name.len())
+        let home = self.program.home(spot.file, owner, spot.line) catch _ {
+          program.Home(-1, "")
+        }
+        if home.file >= 0 {
+          for i, e in self.program.files[home.file].enums {
+            if e.name != home.name {
+              continue
+            }
+            for v in e.values {
+              if v.name == value {
+                return self.enum_value(shape, home.file, i, v.number, "{e.name}.{v.name}", spot)
+              }
+            }
+            return self.unfit(spot, "{owner} has no value {value}")
+          }
+        }
+      }
+      none -> {}
+    }
+    let home = self.program.home(spot.file, name, spot.line)
+    match self.program.constant(home.file, home.name) {
+      some(c) -> self.value(shape, c.value, Spot(home.file, c.line, spot.steps))
+      none -> self.unfit(spot, "there is no constant called {name}")
+    }
+  }
+
+  // An enum's value, where a number is expected too.
+  private fn enum_value(self, shape: Shape, file: Int, at: Int, number: Int, key: String, spot: Spot) -> String! {
+    match shape {
+      EnumShape(f, a) -> {
+        if f == file and a == at {
+          return self.case_text(file, key)
+        }
+        self.unfit(spot, "{key} isn't of the type that belongs here")
+      }
+      _ -> self.value(shape, model.WholeValue(number), spot)
+    }
+  }
+
+  private fn base(self, name: String, given: ConstValue, spot: Spot) -> String! {
+    match name {
+      "string" -> {
+        match given {
+          TextValue(t) -> return literal(t)
+          _ -> {}
+        }
+      }
+      "binary" -> {
+        match given {
+          TextValue(t) -> return "{literal(t)}.to_bytes()"
+          _ -> {}
+        }
+      }
+      "uuid" -> {
+        match given {
+          TextValue(t) -> {
+            let plain = t.replace("\{", "").replace("}", "")
+            let whole = plain.len() == 32 ? "{plain.slice(0, 8)}-{plain.slice(8, 12)}-{plain.slice(12, 16)}-{plain.slice(16, 20)}-{plain.slice(20, 32)}" : plain
+            match uuid_bytes(whole) {
+              some(_) -> return literal(whole.lower())
+              none -> return self.unfit(spot, "\"{t}\" isn't a uuid")
+            }
+          }
+          _ -> {}
+        }
+      }
+      "double" -> {
+        match given {
+          RealValue(x) -> return real_text(x)
+          WholeValue(n) -> return real_text(n.to_float())
+          _ -> {}
+        }
+      }
+      _ -> {
+        match given {
+          WholeValue(n) -> return self.whole_text(name, n, spot)
+          _ -> {}
+        }
+      }
+    }
+    self.unfit(spot, "this value isn't of the type {name}")
+  }
+
+  private fn whole_text(self, name: String, n: Int, spot: Spot) -> String! {
+    let most = match name {
+      "bool" -> 1
+      "i8" -> 127
+      "i16" -> 32767
+      "i32" -> 2147483647
+      _ -> 9223372036854775807
+    }
+    if n > most or n < (name == "bool" ? 0 : -most - 1) {
+      return self.unfit(spot, "{n} doesn't fit in {name == "bool" ? "a bool" : "an {name}"}")
+    }
+    if name == "bool" {
+      return n == 1 ? "true" : "false"
+    }
+    if n < -9223372036854775807 { "-9223372036854775807 - 1" } else { "{n}" }
+  }
+
+  // Whether the type holds binary values, which only a function can make.
+  fn has_binary(self, shape: Shape, steps: Int) -> Bool! {
+    if steps > 20 {
+      return false
+    }
+    match shape {
+      BaseShape(_, name) -> name == "binary"
+      EnumShape(_, _) -> false
+      ListShape(item) -> self.has_binary(item, steps + 1)
+      SetShape(item) -> self.has_binary(item, steps + 1)
+      MapShape(key, value) -> self.has_binary(key, steps + 1)? or self.has_binary(value, steps + 1)?
+      StructShape(file, at) -> {
+        for f in self.program.struct_of(file, at).fields {
+          if self.has_binary(self.program.shape(file, f.kind)?, steps + 1)? {
+            return true
+          }
+        }
+        false
+      }
+    }
+  }
+
+  // All the file's constants.
+  var fn constants(self) -> ! {
+    for c in self.program.files[self.file].constants {
+      let shape = self.program.shape(self.file, c.kind)
+      let text = self.value(shape, c.value, Spot(self.file, c.line))
+      let name = self.own().constants[c.name] ?? ""
+      self.line("")
+      self.doc(c.doc)
+      if self.has_binary(shape, 0)? {
+        self.begin("fn {name.lower()}() -> {self.type_text(shape)}")
+        self.line(text)
+        self.end()
+      } else {
+        self.line("let {name}: {self.type_text(shape)} = {text}")
+      }
+    }
+  }
+}
+
+private fn pairs_of(given: ConstValue) -> List[ConstPair]! {
+  match given {
+    MapValue(pairs) -> pairs
+    ListValue(items) -> {
+      if items.len() > 0 {
+        return Invalid("a list")
+      }
+      []
+    }
+    _ -> Invalid("one value")
+  }
+}
+
+private fn real_text(x: Float) -> String {
+  let text = "{x}"
+  if text.contains(".") or text.contains("e") { text } else { "{text}.0" }
+}

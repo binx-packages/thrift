@@ -1,0 +1,135 @@
+/*
+  From .thrift files to .bx files.
+*/
+
+import idl.model
+import making.constants
+import making.exceptions
+import making.program.{Program, load_all}
+import making.services
+import making.structs
+import making.writing.{Code}
+
+// What `generate` is asked for.
+type Wanted {
+  // The .thrift files. Those they include are made too.
+  files: List[String]
+  // Where included files are looked for, besides the folder of the file
+  // that includes them.
+  folders: List[String] = []
+  // Where the .bx files go.
+  out: String = "."
+}
+
+type Made {
+  files: List[String]
+  warnings: List[String]
+}
+
+/*
+  Reads the files with `read` (NotFound for one that isn't there) and gives
+  each .bx file to `write`. The two functions are the caller's, so that
+  this package needs no permission for files.
+*/
+fn generate(wanted: Wanted, read: fn(String) -> String!, write: fn(String, String) -> !) -> Made! {
+  let program = load_all(wanted.files, wanted.folders, read)
+  var made = Made([], [])
+  // Everything is made before anything is written.
+  var texts: List[String] = []
+  for i, idl in program.files {
+    texts.push(module_text(program, i)?)
+    made.files.push("{wanted.out == "" or wanted.out == "." ? "" : "{wanted.out}/"}{program.modules[i]}.bx")
+    for w in idl.warnings {
+      made.warnings.push(w)
+    }
+  }
+  for i, path in made.files {
+    write(path, texts[i])
+  }
+  made
+}
+
+// One .thrift file as the text of its .bx file.
+private fn module_text(program: Program, file: Int) -> String! {
+  let idl = program.files[file]
+  var c = Code(program, file)
+  let name = idl.path.slice((idl.path.find_last("/") ?? -1) + 1, idl.path.len())
+  c.line("// Made from {name} by thrift.generate. Change that file and make this one")
+  c.line("// again; changes here would be lost.")
+  c.doc(idl.doc == "" ? "" : "\n{idl.doc}")
+
+  // The methods' arguments and answers are structs of their own.
+  let hidden = c.hidden_structs()
+
+  for e in idl.enums {
+    c.enumeration(e)
+  }
+  for s in idl.structs {
+    c.declare(s, false)
+    c.decoders(s)
+    if s.family == model.Exception {
+      c.exception(s)
+    }
+  }
+  c.constants()
+  c.services()
+  for s in hidden {
+    c.declare(s, true)
+  }
+
+  if idl.structs.len() + hidden.len() > 0 {
+    c.line("")
+    c.line("// ================================================================ on the wire")
+    c.line("")
+    c.begin("extend thrift.Writer")
+    for s in idl.structs {
+      c.writer(s)
+    }
+    for s in hidden {
+      c.writer(s)
+    }
+    c.end()
+    c.line("")
+    c.begin("extend thrift.Reader")
+    for s in idl.structs {
+      c.reader(s)
+    }
+    for s in hidden {
+      c.reader(s)
+    }
+    c.end()
+  }
+  with_imports(c, file)
+}
+
+// Puts the imports that the code uses after the first comment.
+private fn with_imports(c: Code, file: Int) -> String {
+  let body = c.lines.filter(fn(l) => not l.trim_start().starts_with("//")).join("\n")
+  var imports: List[String] = []
+  for i, module in c.program.modules {
+    if i != file and body.contains("{module}.") {
+      imports.push("import {module}")
+    }
+  }
+  if body.contains("thrift.") {
+    imports.push("import thrift")
+  }
+  imports.sort()
+
+  var out: List[String] = []
+  var waiting = imports.len() > 0
+  for l in c.lines {
+    if waiting and not l.starts_with("//") {
+      waiting = false
+      out.push("")
+      out.append(imports)
+    }
+    // No blank line where a block has just begun.
+    let after_begin = (out.last() ?? "").ends_with("\{")
+    if l == "" and after_begin {
+      continue
+    }
+    out.push(l)
+  }
+  "{out.join("\n")}\n"
+}

@@ -1,0 +1,355 @@
+/*
+  A service becomes a client with a method for each of its own, and a type
+  that takes a function for each, to serve them.
+*/
+
+import idl.model.{FieldDef, MethodDef, ServiceDef, StructDef}
+import making.names.{Taken, snake, variable}
+import making.program.{MethodPlace}
+import making.structs
+import making.writing.{Code}
+
+extend Code {
+  /*
+    The arguments and the answer of each method that the file's services
+    have themselves, as structs named "Shop getOrder Args".
+  */
+  fn hidden_structs(self) -> List[StructDef]! {
+    var out: List[StructDef] = []
+    for s in self.program.files[self.file].services {
+      for i, m in s.methods {
+        out.push(self.arguments_of(MethodPlace(self.file, s, m, i))?)
+        if not m.oneway {
+          out.push(answer_of(s, m))
+        }
+      }
+    }
+    out
+  }
+
+  var fn services(self) -> ! {
+    for i, s in self.program.files[self.file].services {
+      let methods = self.program.methods(self.file, i)
+      self.client(s, methods)
+      self.server(s, methods)
+      self.own_methods(s)
+    }
+  }
+
+  // ------------------------------------------------------------ the client
+
+  private var fn client(self, s: ServiceDef, methods: List[MethodPlace]) -> ! {
+    let name = self.own().types["{s.name} Client"] ?? ""
+    let stem = self.own().stems[s.name] ?? ""
+    let names = method_names(methods)
+    self.line("")
+    self.line("// ================================================================ {s.name}")
+    self.line("")
+    self.doc(s.doc)
+    self.begin("type {name}")
+    self.line("client: thrift.Client")
+    for i, m in methods {
+      let fields = self.argument_fields(m)
+      var params = ["self"]
+      var values: List[String] = []
+      if fields.len() > 7 {
+        // A function has at most 8 parameters.
+        params.push("args: {self.reach(m.file, self.program.names[m.file].types["{m.service.name} {m.method.name} Args"] ?? "")}")
+        values.push("args")
+      } else {
+        for f in fields {
+          params.push("{f.name}: {f.text}")
+          values.push(f.name)
+        }
+      }
+      self.line("")
+      self.doc(m.method.doc)
+      let result = self.result_text(m)?
+      self.begin("fn {names[i]}({params.join(", ")}) -> {result}")
+      values = with_first(values, "self.client")
+      self.line("{self.reach(m.file, "ask_{self.stem_of(m)}")}({values.join(", ")})")
+      self.end()
+    }
+    self.end()
+
+    self.line("")
+    self.begin("fn {stem}_client(client: thrift.Client) -> {name}")
+    self.line("{name}(client)")
+    self.end()
+  }
+
+  // What the method gives, as a function's result: "Order!", or "!".
+  private fn result_text(self, m: MethodPlace) -> String! {
+    match m.method.result {
+      some(t) -> "{self.type_text(self.program.shape(m.file, t)?)}!"
+      none -> "!"
+    }
+  }
+
+  private fn stem_of(self, m: MethodPlace) -> String {
+    self.program.names[m.file].stems["{m.service.name} {m.method.name}"] ?? ""
+  }
+
+  // ------------------------------------------------------------ the server
+
+  private var fn server(self, s: ServiceDef, methods: List[MethodPlace]) -> ! {
+    let name = self.own().types["{s.name} Server"] ?? ""
+    let stem = self.own().stems[s.name] ?? ""
+    let names = method_names(methods)
+    self.line("")
+    self.line("// The functions that answer {s.name}'s calls.")
+    self.begin("type {name}")
+    for i, m in methods {
+      self.doc(m.method.doc)
+      self.line("{names[i]}: {self.handler_text(m)?}")
+    }
+    self.end()
+
+    self.line("")
+    self.begin("fn {stem}_service(s: {name}) -> thrift.Service")
+    self.line("thrift.Service(\"{s.name}\", [")
+    self.indent += 1
+    for i, m in methods {
+      let answer = self.reach(m.file, "answer_{self.stem_of(m)}")
+      self.line("thrift.Method(\"{m.method.name}\", {m.method.oneway}, fn(c, r, w) => {answer}(c, r, w, s.{names[i]})),")
+    }
+    self.indent -= 1
+    self.line("])")
+    self.end()
+  }
+
+  // fn(thrift.Call, String) -> Order!
+  private fn handler_text(self, m: MethodPlace) -> String! {
+    let fields = self.argument_fields(m)
+    var params = ["thrift.Call"]
+    if fields.len() > 7 {
+      params.push(self.reach(m.file, self.program.names[m.file].types["{m.service.name} {m.method.name} Args"] ?? ""))
+    } else {
+      for f in fields {
+        params.push(f.text)
+      }
+    }
+    "fn({params.join(", ")}) -> {self.result_text(m)?}"
+  }
+
+  // ------------------------------------------------------------ one method
+
+  // The functions behind a service's own methods. A service that extends
+  // this one uses them too.
+  var fn own_methods(self, s: ServiceDef) -> ! {
+    for i, m in s.methods {
+      let place = MethodPlace(self.file, s, m, i)
+      self.asking(place)
+      self.answering(place)
+    }
+  }
+
+  private var fn asking(self, m: MethodPlace) -> ! {
+    let own = self.own()
+    let key = "{m.service.name} {m.method.name}"
+    let arguments = own.types["{key} Args"] ?? ""
+    let fields = self.argument_fields(m)
+    var params = ["to: thrift.Client"]
+    var values: List[String] = []
+    if fields.len() > 7 {
+      params.push("args: {arguments}")
+    } else {
+      for f in fields {
+        params.push("{f.name}: {f.text}")
+        values.push(f.name)
+      }
+    }
+
+    self.line("")
+    self.begin("fn ask_{self.stem_of(m)}({params.join(", ")}) -> {self.result_text(m)?}")
+    self.line("var w = to.begin(\"{m.method.name}\", {m.method.oneway})")
+    let given = fields.len() > 7 ? "args" : "{arguments}({values.join(", ")})"
+    self.line("w.write_{self.method_name(self.file, "{key} Args")}({given})")
+    if m.method.oneway {
+      self.line("to.tell(\"{m.method.name}\", w)")
+      self.end()
+      return
+    }
+
+    self.line("var r = to.ask(\"{m.method.name}\", w)")
+    self.line("let {answers(m) ? "got" : "_"} = r.read_{self.method_name(self.file, "{key} Result")}()")
+    self.line("r.finish()")
+    match m.method.result {
+      some(_) -> {
+        self.begin("match got.success")
+        self.line("some(x) -> return x")
+        self.line("none -> \{}")
+        self.end()
+      }
+      none -> {}
+    }
+    for i, _ in m.method.throws {
+      self.begin("match got.failure{i}")
+      self.line("some(x) -> return to.hide(x.failure())")
+      self.line("none -> \{}")
+      self.end()
+    }
+    match m.method.result {
+      some(_) -> self.line("thrift.no_answer(\"{m.method.name}\")")
+      none -> {}
+    }
+    self.end()
+  }
+
+  private var fn answering(self, m: MethodPlace) -> ! {
+    let own = self.own()
+    let key = "{m.service.name} {m.method.name}"
+    let fields = self.argument_fields(m)
+    self.line("")
+    self.line("fn answer_{self.stem_of(m)}(")
+    self.line("  c: thrift.Call,")
+    self.line("  from: thrift.Reader,")
+    self.line("  to: thrift.Writer,")
+    self.line("  run: {self.handler_text(m)?},")
+    self.begin(") -> thrift.Writer!")
+    self.line("var r = from")
+    self.begin("let {fields.len() == 0 ? "_" : "args"} = r.read_{self.method_name(self.file, "{key} Args")}() catch e")
+    self.line("return thrift.bad_call(e)")
+    self.end()
+    self.begin("r.finish() catch e")
+    self.line("return thrift.bad_call(e)")
+    self.end()
+
+    var values = ["c"]
+    if fields.len() > 7 {
+      values.push("args")
+    } else {
+      for f in self.fields_of(self.file, self.arguments_of(m)?)? {
+        values.push("args.{f.name}")
+      }
+    }
+    let call = "run({values.join(", ")})"
+    if m.method.oneway {
+      self.line(call)
+      self.line("to")
+      self.end()
+      return
+    }
+
+    let answer = own.types["{key} Result"] ?? ""
+    let has_answer = answers(m)
+    if has_answer {
+      self.line("var answer = {answer}()")
+    }
+    self.begin("match {call}")
+    match m.method.result {
+      some(_) -> self.line("ok(x) -> answer.success = x")
+      none -> self.line("ok -> \{}")
+    }
+    if m.method.throws.len() == 0 {
+      self.line("err(e) -> return e")
+    } else {
+      self.begin("err(e) ->")
+      self.line("var known = false")
+      for i, t in m.method.throws {
+        match self.program.shape(self.file, t.kind) {
+          ok(StructShape(file, at)) -> {
+            let stem = self.program.names[file].stems[self.program.struct_of(file, at).name] ?? ""
+            self.begin("match {self.reach(file, "{stem}_of")}(e)")
+            self.begin("some(x) ->")
+            self.line("answer.failure{i} = x")
+            self.line("known = true")
+            self.end()
+            self.line("none -> \{}")
+            self.end()
+          }
+          ok(_) -> {}
+          err(e) -> return e
+        }
+      }
+      self.begin("if not known")
+      self.line("return e")
+      self.end()
+      self.end()
+    }
+    self.end()
+    self.line("var w = to")
+    self.line("w.write_{self.method_name(self.file, "{key} Result")}({has_answer ? "answer" : "{answer}()"})")
+    self.line("w")
+    self.end()
+  }
+
+  /*
+    The arguments as a struct. A call without an argument that is a struct
+    or an enum can't be answered: those are required here.
+  */
+  private fn arguments_of(self, m: MethodPlace) -> StructDef! {
+    var fields: List[FieldDef] = []
+    for a in m.method.arguments {
+      var f = a
+      f.need = model.Normal
+      match f.value {
+        some(_) -> {}
+        none -> {
+          if self.zero(self.program.shape(m.file, f.kind)?) == "none" {
+            f.need = model.Required
+          }
+        }
+      }
+      fields.push(f)
+    }
+    StructDef(model.Struct, "{m.service.name} {m.method.name} Args", "", fields, [], m.method.line)
+  }
+
+  // The arguments as parameters.
+  private fn argument_fields(self, m: MethodPlace) -> List[Param]! {
+    var taken = Taken()
+    // The names that the functions around them use.
+    for own in ["to", "w", "r", "got", "x", "args", "self_"] {
+      let _ = taken.new(own)
+    }
+    var out: List[Param] = []
+    for f in self.fields_of(m.file, self.arguments_of(m)?)? {
+      let name = taken.new(variable(f.def.name))
+      out.push(Param(name, f.text))
+    }
+    out
+  }
+}
+
+private type Param {
+  name: String
+  text: String
+}
+
+private fn with_first(rest: List[String], first: String) -> List[String] {
+  var out = [first]
+  out.append(rest)
+  out
+}
+
+private fn answers(m: MethodPlace) -> Bool {
+  match m.method.result {
+    some(_) -> true
+    none -> m.method.throws.len() > 0
+  }
+}
+
+// The methods' names in BinX. `client` is the client's own field.
+private fn method_names(methods: List[MethodPlace]) -> List[String] {
+  var taken = Taken()
+  let _ = taken.new("client")
+  var out: List[String] = []
+  for m in methods {
+    let name = taken.new(snake(m.method.name))
+    out.push(name)
+  }
+  out
+}
+
+private fn answer_of(s: ServiceDef, m: MethodDef) -> StructDef {
+  var fields: List[FieldDef] = []
+  match m.result {
+    some(t) -> fields.push(FieldDef(0, model.Optional, t, "success", none, "", [], m.line))
+    none -> {}
+  }
+  for i, t in m.throws {
+    fields.push(FieldDef(t.id, model.Optional, t.kind, "failure{i}", none, "", [], t.line))
+  }
+  StructDef(model.Struct, "{s.name} {m.name} Result", "", fields, [], m.line)
+}

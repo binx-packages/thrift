@@ -31,6 +31,9 @@ type Writer {
   private bad: String = ""
   // A JSON message's beginning.
   private head: String = ""
+  // The message's name and number, to know its answer by.
+  called: String = ""
+  number: Int = 0
 
   // ------------------------------------------------------------ structs
 
@@ -208,6 +211,13 @@ type Writer {
     self.out.slice(start, self.out.len()).to_bytes().hex()
   }
 
+  // A set's values and a map's keys are all different.
+  var fn only_once(self, again: Bool) {
+    if again {
+      self.refuse("{self.name}: a set or a map has the same value twice")
+    }
+  }
+
   // ------------------------------------------------------------ the end
 
   // The first thing that was wrong is what `done` fails with.
@@ -261,6 +271,8 @@ type Writer {
 
   // A call's or an answer's beginning. Its struct comes after it.
   var fn envelope(self, name: String, sort: Int, sequence: Int) {
+    self.called = name
+    self.number = sequence
     match self.protocol {
       Compact -> {
         self.out.push(130)

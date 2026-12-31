@@ -1,0 +1,505 @@
+/*
+  A server: its services and settings, and running it.
+*/
+
+import http
+import net
+import os
+import process
+import shared
+import time
+import tls
+import calls.services.{Around, Call, Header, Service, call_over}
+import server.answering.{Desk}
+import transports.framing.{Packet, wrap}
+import transports.header.{HeaderFrame}
+import transports.links.{Link}
+import wire.limits.{Limits, check_limits}
+import wire.writer.{Writer}
+
+/*
+    thrift.server()
+      .service(orders_service(OrdersServer(get_order: get_order)))
+      .serve(9090)
+
+  It answers each client in the protocol and the transport that the client
+  speaks: binary, compact or JSON; buffered, framed or with headers.
+*/
+type Server {
+  private services: List[Service] = []
+  private plain: String = ""
+  private desk: Desk = Desk()
+  private doors: net.Limits = net.Limits(silence: 60, slowest: 500, connections: 10_000, per_visitor: 100)
+  private most_memory: String = "1 GB"
+  private idle_ms: Int = 600_000
+  private patience_ms: Int = 60_000
+  private grace_ms: Int = 10_000
+  private cert: String = ""
+  private key: String = ""
+  private client_ca: String = ""
+  private address: String = ""
+
+  // ------------------------------------------------------------ what it answers
+
+  /*
+    Adds a service. With several, a client says which one it calls
+    (client.of("Shop")).
+  */
+  fn service(self, s: Service) -> Server {
+    var next = self
+    next.services.push(s)
+    next
+  }
+
+  // The service of clients that don't say which one they call, when there
+  // are several.
+  fn default_service(self, name: String) -> Server {
+    var next = self
+    next.plain = name
+    next
+  }
+
+  /*
+    Runs around every call: to log it, to time it, to refuse it. The first
+    one added is the outermost.
+
+      .around(fn(c, next) {
+        if c.header("key") == "" { return Unauthorized("no key") }
+        next(c)
+      })
+  */
+  fn around(self, run: fn(Call, fn(Call) -> Writer!) -> Writer!) -> Server {
+    var next = self
+    next.desk.around.push(Around(run))
+    next
+  }
+
+  // Told of every failure that isn't in the .thrift file, with all it says:
+  // for a log.
+  fn on_failure(self, tell: fn(Call, Error)) -> Server {
+    var next = self
+    next.desk.on_failure = tell
+    next
+  }
+
+  // Clients read what a Failed or an Unavailable says, instead of "internal
+  // error". It may name a table, a host or a file.
+  fn show_failures(self) -> Server {
+    var next = self
+    next.desk.open_failures = true
+    next
+  }
+
+  // Also takes framed binary messages without a version, as clients from
+  // before 2008 send them.
+  fn old_clients(self) -> Server {
+    var next = self
+    next.desk.old = true
+    next
+  }
+
+  // ------------------------------------------------------------ limits
+
+  // What one message may ask for.
+  fn limits(self, limits: Limits) -> Server {
+    var next = self
+    next.desk.limits = limits
+    next
+  }
+
+  // Connections: how many, how many from one address, how slow.
+  fn connections(self, limits: net.Limits) -> Server {
+    var next = self
+    next.doors = limits
+    next
+  }
+
+  // What all the calls together may take ("" for no limit). Above it, the
+  // connection that takes the most is ended.
+  fn memory(self, size: String) -> Server {
+    var next = self
+    next.most_memory = size
+    next
+  }
+
+  // How long a client may be silent between two calls, in milliseconds
+  // (10 minutes).
+  fn idle(self, ms: Int) -> Server {
+    var next = self
+    next.idle_ms = ms
+    next
+  }
+
+  // How long a message may take to arrive once it has begun, the first one
+  // of a connection to begin, and an answer to be taken (60 seconds).
+  fn patience(self, ms: Int) -> Server {
+    var next = self
+    next.patience_ms = ms
+    next
+  }
+
+  // How long calls may still take when the server stops (10 seconds).
+  fn grace(self, ms: Int) -> Server {
+    var next = self
+    next.grace_ms = ms
+    next
+  }
+
+  // ------------------------------------------------------------ TLS
+
+  // The certificate's and the private key's files (PEM).
+  fn with_tls(self, cert: String, key: String) -> Server {
+    var next = self
+    next.cert = cert
+    next.key = key
+    next
+  }
+
+  // Only clients with a certificate from this authority. call.subject says
+  // whose it is.
+  fn require_clients(self, ca_file: String) -> Server {
+    var next = self
+    next.client_ca = ca_file
+    next
+  }
+
+  // Listens on this address only: "127.0.0.1" for this computer's programs.
+  fn at(self, address: String) -> Server {
+    var next = self
+    next.address = address
+    next
+  }
+
+  // ------------------------------------------------------------ running
+
+  // Serves on a port until the program is told to stop (TERM or INT), and
+  // lets the calls under way end.
+  fn serve(self, port: Int) -> ! {
+    let running = self.start(port)
+    running.stop_on_signal()
+    running.wait()
+  }
+
+  // Serves in the background. Port 0: any free one, which `port` tells.
+  fn start(self, port: Int) -> Running! {
+    let desk = self.ready()
+    if self.cert == "" and self.client_ca != "" {
+      return Invalid("thrift: .require_clients() needs .with_tls(cert, key): a certificate travels in TLS")
+    }
+    var door = Door()
+    if self.cert != "" {
+      if self.address != "" and self.client_ca != "" {
+        return Invalid("thrift: with .require_clients() the server listens on every address: leave .at() out")
+      }
+      let l = if self.address == "" { tls.listen_using(port, self.cert, self.key, self.client_ca, [])? } else { tls.listen_on(self.address, port, self.cert, self.key)? }
+      door.secure = l
+      door.port = l.tcp.port
+    } else {
+      let l = if self.address == "" { net.listen_at(port)? } else { net.listen_on(self.address, port)? }
+      door.plain = l
+      door.port = l.port
+    }
+    self.open(desk, door)
+  }
+
+  // Serves on a Unix socket: for programs of this computer.
+  fn start_unix(self, path: String, who: net.Allowed) -> Running! {
+    let desk = self.ready()
+    self.open(desk, Door(plain: net.listen_unix(path, who)?))
+  }
+
+  private fn open(self, desk: Desk, door: Door) -> Running! {
+    let room = Room(shared.table(), shared.number(0), shared.number(0), channel())
+    spawn take_all(self, desk, door, room)
+    Running(door.port, door, room, self.grace_ms)
+  }
+
+  // Checks the settings.
+  private fn ready(self) -> Desk! {
+    check_limits(self.desk.limits)
+    if self.idle_ms < 1 or self.patience_ms < 1 or self.grace_ms < 0 {
+      return Invalid("thrift: a time below 1 ms: give .idle, .patience and .grace a number above it")
+    }
+    if self.services.len() == 0 {
+      return Invalid("thrift: a server without a service: add one with .service()")
+    }
+    var desk = self.desk
+    var found = self.plain == ""
+    for s in self.services {
+      let plain = self.plain == s.name or self.services.len() == 1
+      found = found or self.plain == s.name
+      desk.add(s, plain)
+    }
+    if not found {
+      return Invalid("thrift: there is no service called {self.plain} to be the default one")
+    }
+    desk
+  }
+
+  // ------------------------------------------------------------ over HTTP
+
+  /*
+    The same services as a handler for BinX's own web server, beside the
+    program's other pages:
+
+      http.routes().post("/thrift", thrift.server().service(...).handler()?)
+  */
+  fn handler(self) -> (fn(http.Request) -> http.Response)! {
+    let desk = self.ready()
+    fn(req: http.Request) -> http.Response { answer_http(desk, req) }
+  }
+}
+
+fn server() -> Server {
+  Server()
+}
+
+// ================================================================ running
+
+type Running {
+  port: Int
+  private door: Door
+  private room: Room
+  private grace: Int
+
+  // Takes no more calls, lets those under way end, and returns.
+  fn stop(self) {
+    self.end(self.grace)
+  }
+
+  // Ends everything at once.
+  fn stop_now(self) {
+    self.end(0)
+  }
+
+  // Waits until the server has stopped.
+  fn wait(self) {
+    self.room.done.receive()
+  }
+
+  // Stops when the program gets TERM or INT.
+  fn stop_on_signal(self) {
+    let signals = os.listen_signals(6)
+    let me = self
+    spawn stop_when_told(signals, me)
+  }
+
+  // How many clients are connected.
+  fn clients(self) -> Int {
+    self.room.guests.len()
+  }
+
+  private fn end(self, grace: Int) {
+    self.room.closing.set(1)
+    self.door.close()
+    let last = time.now_ms() + grace
+    while true {
+      let late = time.now_ms() >= last
+      for key in self.room.guests.keys() {
+        match self.room.guests.get(key) {
+          // One that waits for a call has nothing to finish.
+          some(g) -> {
+            if late or g.state.swap(IDLE, OVER) {
+              process.stop(g.process)
+              let _ = self.room.guests.forget(key)
+            }
+          }
+          none -> {}
+        }
+      }
+      if self.room.guests.len() == 0 {
+        break
+      }
+      time.sleep(5)
+    }
+    self.room.done.close()
+  }
+}
+
+private fn stop_when_told(signals: Channel[String], r: Running) {
+  match signals.receive() {
+    some(_) -> r.stop()
+    none -> {}
+  }
+}
+
+let IDLE = 0
+let BUSY = 1
+let OVER = 2
+
+private type Guest {
+  process: Process
+  state: shared.Number
+}
+
+// Who is connected.
+private type Room {
+  guests: shared.Table[Int, Guest]
+  count: shared.Number
+  closing: shared.Number
+  done: Channel[Bool]
+}
+
+private type Door {
+  plain: net.Listener? = none
+  secure: tls.Listener? = none
+  port: Int = 0
+
+  fn close(self) {
+    match self.plain {
+      some(l) -> l.close_listener()
+      none -> {}
+    }
+    match self.secure {
+      some(l) -> l.close_listener()
+      none -> {}
+    }
+  }
+}
+
+private fn take_all(s: Server, desk: Desk, door: Door, room: Room) -> ! {
+  if s.most_memory != "" {
+    process.share_memory(s.most_memory)
+  }
+  match door.plain {
+    some(l) -> l.serve(fn(c: net.Conn) { attend(s, desk, Link(plain: c), room) }, s.doors)
+    none -> {}
+  }
+  match door.secure {
+    some(l) -> l.serve(fn(c: tls.Conn) { attend(s, desk, Link(secure: c), room) }, s.doors)
+    none -> {}
+  }
+}
+
+// One client, until it leaves, breaks the rules or the server stops.
+private fn attend(s: Server, desk: Desk, first: Link, room: Room) {
+  let state = shared.number(IDLE)
+  let key = room.count.add(1)
+  room.guests.put(key, Guest(process.current(), state))
+  let early: Channel[Bytes] = channel()
+  var link = first
+  link.early = early
+  let address = link.address()
+
+  // The silence between calls is counted here; the door's own limit is for
+  // who takes an answer slowly.
+  var wait = s.patience_ms
+  while room.closing.get() == 0 {
+    if link.waiting() == 0 {
+      allow(link, wait)
+      let there = link.more(wait) catch _ { false }
+      if not there {
+        break
+      }
+    }
+    if not state.swap(IDLE, BUSY) {
+      break
+    }
+    let went = one_call(s, desk, link, call_over(link, early, address)) catch e {
+      Turn(link, false)
+    }
+    link = went.link
+    if not went.more {
+      break
+    }
+    state.set(IDLE)
+    wait = s.idle_ms
+  }
+  room.guests.forget(key)
+  link.close()
+}
+
+private fn allow(link: Link, ms: Int) {
+  let seconds = ms / 1000 + 5
+  match link.plain {
+    some(c) -> c.allow_silence(seconds)
+    none -> {}
+  }
+  match link.secure {
+    some(c) -> c.allow_silence(seconds)
+    none -> {}
+  }
+}
+
+private type Turn {
+  link: Link
+  more: Bool
+}
+
+// Reads one call and answers it.
+private fn one_call(s: Server, desk: Desk, from: Link, about: Call) -> Turn! {
+  var link = from
+  let deadline = time.now_ms() + s.patience_ms
+  let packet = match link.call(deadline, desk.limits, desk.old) {
+    ok(some(p)) -> p
+    ok(none) -> return Turn(link, false)
+    err(e) -> return e
+  }
+
+  var call = about
+  call.transport = packet.transport
+  let answers: Channel[Header] = channel()
+  if packet.transport == framing.Headers {
+    call = call.with_headers(packet.header.headers, answers)
+  }
+
+  match desk.answer(packet.data, packet.protocol, call) {
+    ok(some(b)) -> {
+      var back = Packet(b, packet.transport, packet.protocol)
+      if packet.transport == framing.Headers {
+        back.header = HeaderFrame(sequence: packet.header.sequence, zlib: packet.header.zlib, headers: collected(answers))
+      }
+      link.send(wrap(back)?, time.now_ms() + s.patience_ms)
+    }
+    ok(none) -> {}
+    err(e) -> return e
+  }
+  Turn(link, true)
+}
+
+private fn collected(answers: Channel[Header]) -> Map[String, String] {
+  var out: Map[String, String] = {}
+  while true {
+    match answers.receive_within(0).value() {
+      some(h) -> out[h.name] = h.value
+      none -> break
+    }
+  }
+  out
+}
+
+// ================================================================ HTTP
+
+private fn answer_http(desk: Desk, req: http.Request) -> http.Response {
+  if req.method != "POST" {
+    return http.text("Thrift calls come with POST\n").status(405).with_header("allow", "POST")
+  }
+  let body = req.body_bytes()
+  if body.len() > desk.limits.max_message {
+    return http.text("the message is larger than {desk.limits.max_message} bytes\n").status(413)
+  }
+  var headers: Map[String, String] = {}
+  for h in req.headers() {
+    headers[h.name] = h.value
+  }
+  let answers: Channel[Header] = channel()
+  var call = Call("", "", address: req.ip(), transport: framing.Http).with_headers(headers, answers)
+
+  let protocol = framing.protocol_of(body.to_list(), 0, desk.old) catch e {
+    return http.text("{e.message}\n").status(400)
+  }
+  call.protocol = protocol
+  match desk.answer(body, protocol, call) {
+    ok(some(b)) -> with_all(http.bytes(b, "application/x-thrift"), collected(answers))
+    ok(none) -> with_all(http.bytes("".to_bytes(), "application/x-thrift"), collected(answers))
+    err(e) -> http.text("{e.message}\n").status(400)
+  }
+}
+
+private fn with_all(r: http.Response, headers: Map[String, String]) -> http.Response {
+  var out = r
+  for name, value in headers {
+    out = out.with_header(name, value)
+  }
+  out
+}

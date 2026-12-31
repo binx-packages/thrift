@@ -1,0 +1,174 @@
+/*
+  How messages stand on a connection:
+
+    buffered   one after the other; only their contents say where they end
+    framed     each with its length before it, in 4 bytes
+    header     framed, with headers and compression (transports/header.bx)
+    http       each is the body of a request or an answer
+*/
+
+import transports.header.{HeaderFrame, read_header, write_header}
+import transports.links.{Link}
+import wire.kinds.{Protocol}
+import wire.limits.{Limits, beyond, broken}
+import wire.walk.{walk}
+
+enum Transport {
+  Buffered = "buffered"
+  Framed = "framed"
+  Headers = "header"
+  Http = "http"
+}
+
+// One message as it came, and how: an answer goes back the same way.
+type Packet {
+  data: Bytes
+  transport: Transport
+  protocol: Protocol
+  header: HeaderFrame = HeaderFrame()
+}
+
+extend Link {
+  // A whole frame, without its length. none: the connection was closed.
+  var fn frame(self, deadline: Int, limits: Limits) -> Bytes?! {
+    let begun = self.fill(4, deadline)
+    if not begun {
+      return none
+    }
+    let n = length_at(self.buffer, self.start)
+    if n < 0 {
+      return broken("a frame of {n} bytes: the other side doesn't send frames, or not Thrift")
+    }
+    if n > limits.max_message {
+      return beyond("a frame of {n} bytes", "max_message", limits.max_message)
+    }
+    self.fill(n + 4, deadline)
+    let whole = self.take(n + 4)
+    whole.slice(4, n + 4)
+  }
+
+  // A whole message without a frame around it.
+  var fn unframed(self, protocol: Protocol, deadline: Int, limits: Limits) -> Bytes?! {
+    let begun = self.fill(1, deadline)
+    if not begun {
+      return none
+    }
+    var w = walk(protocol, limits, self.start)
+    while true {
+      let whole = w.look(self.buffer)
+      if whole {
+        break
+      }
+      if self.start > 0 {
+        // What comes next moves the buffer: once, at a message's beginning.
+        self.tidy()
+        w = walk(protocol, limits, 0)
+      }
+      self.fill(self.waiting() + 1, deadline)
+    }
+    self.take(w.at - self.start)
+  }
+
+  // The answer to a call: in the client's own transport and protocol.
+  var fn reply(self, transport: Transport, protocol: Protocol, deadline: Int, limits: Limits) -> Packet?! {
+    if transport == Buffered {
+      return match self.unframed(protocol, deadline, limits) {
+        ok(some(b)) -> Packet(b, transport, protocol)
+        ok(none) -> none
+        err(e) -> return e
+      }
+    }
+    match self.frame(deadline, limits) {
+      ok(some(b)) -> {
+        if transport == Headers {
+          return header_packet(b, limits)?
+        }
+        Packet(b, transport, protocol)
+      }
+      ok(none) -> none
+      err(e) -> return e
+    }
+  }
+
+  /*
+    The next call, whatever the client speaks: its first bytes say it. A
+    frame begins with its length, which is never above 2^30, so it can't be
+    taken for a message.
+  */
+  var fn call(self, deadline: Int, limits: Limits, old: Bool) -> Packet?! {
+    let begun = self.fill(4, deadline)
+    if not begun {
+      return none
+    }
+    let first = self.buffer[self.start]
+    if first >= 128 or first == 91 {
+      let protocol = protocol_of(self.buffer, self.start, false)
+      return match self.unframed(protocol, deadline, limits) {
+        ok(some(b)) -> Packet(b, Buffered, protocol)
+        ok(none) -> none
+        err(e) -> return e
+      }
+    }
+    if first >= 64 {
+      return broken("something that isn't Thrift (an HTTP request?)")
+    }
+
+    match self.frame(deadline, limits) {
+      ok(some(b)) -> {
+        if b.len() >= 4 and b.byte(0) == 15 and b.byte(1) == 255 {
+          return header_packet(b, limits)?
+        }
+        Packet(b, Framed, protocol_of(b.to_list(), 0, old)?)
+      }
+      ok(none) -> none
+      err(e) -> return e
+    }
+  }
+}
+
+fn header_packet(frame: Bytes, limits: Limits) -> Packet! {
+  let h = read_header(frame, limits)
+  Packet(h.payload, Headers, h.protocol, h)
+}
+
+// Which protocol a message is in.
+fn protocol_of(data: List[Byte], at: Int, old: Bool) -> Protocol! {
+  if data.len() < at + 2 {
+    return broken("a message of {data.len()} bytes")
+  }
+  let a = data[at]
+  if a == 128 and data[at + 1] == 1 {
+    return kinds.Binary
+  }
+  if a == 130 {
+    return kinds.Compact
+  }
+  if a == 91 {
+    return kinds.Json
+  }
+  if a < 128 and old {
+    return kinds.OldBinary
+  }
+  broken("a message in no protocol that this server speaks (one without a version is read with .old_clients())")
+}
+
+// A message with what the transport puts before it.
+fn wrap(p: Packet) -> Bytes! {
+  match p.transport {
+    Framed -> with_length(p.data)
+    Headers -> with_length(write_header(p.data, p.protocol, p.header)?)
+    _ -> p.data
+  }
+}
+
+private fn with_length(data: Bytes) -> Bytes {
+  var out: List[Byte] = []
+  out.push_int32_be(data.len())
+  out.append(data)
+  out.to_bytes()
+}
+
+private fn length_at(data: List[Byte], at: Int) -> Int {
+  let n = data[at] << 24 | data[at + 1] << 16 | data[at + 2] << 8 | data[at + 3]
+  n > 2147483647 ? n - 4294967296 : n
+}

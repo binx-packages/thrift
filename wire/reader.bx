@@ -225,6 +225,13 @@ type Reader {
     n
   }
 
+  // A set's. Finding what comes twice takes memory too.
+  var fn set(self, kind: Int) -> Int! {
+    let n = self.list(kind)
+    self.take(n * 64)
+    n
+  }
+
   // A map's beginning: how many pairs of these kinds it has.
   var fn map(self, key: Int, value: Int) -> Int! {
     let n = self.map_head()
@@ -276,7 +283,8 @@ type Reader {
 
   // What was read from `start` on, as text to compare: how a set finds a
   // value that came before.
-  fn since(self, start: Int) -> String {
+  var fn since(self, start: Int) -> String! {
+    self.take((self.at - start) * 2)
     self.data.slice(start, self.at).hex()
   }
 

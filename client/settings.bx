@@ -1,0 +1,165 @@
+/*
+  How to reach a server: thrift.dial("host:9090") and its settings.
+*/
+
+import client.clients.{Client, client}
+import client.how.{How, Layer}
+import client.pools.{pool}
+import transports.framing.{Transport}
+import wire.kinds.{Protocol}
+import wire.limits.{Limits}
+import wire.reader.{Reader}
+
+/*
+  The addresses:
+
+    shop.example:9090             TCP
+    tls://shop.example:9090       TCP with TLS
+    unix:/run/shop.sock           a Unix socket
+    http://shop.example/thrift    HTTP; https:// with TLS
+
+    let client = thrift.dial("tls://shop.example:9090").protocol("compact").timeout(2_000).connect()?
+*/
+type Dial {
+  // How it's written; the parts are worked out by `connect`.
+  address: String
+  private how: How = How()
+
+  // How messages are written: "binary" (without this), "compact", "json".
+  fn protocol(self, protocol: Protocol) -> Dial {
+    var d = self
+    d.how.protocol = protocol
+    d
+  }
+
+  // How they are packed: "framed" (without this), "buffered", "header".
+  // An http:// address has its own way.
+  fn transport(self, transport: Transport) -> Dial {
+    var d = self
+    d.how.transport = transport
+    d
+  }
+
+  // Compresses messages with zlib. For the header transport.
+  fn zlib(self) -> Dial {
+    var d = self
+    d.how.zlib = true
+    d
+  }
+
+  // ------------------------------------------------------------ time
+
+  // How long a call may take in all, in milliseconds (30 seconds). Then it
+  // fails with Unavailable.
+  fn timeout(self, ms: Int) -> Dial {
+    var d = self
+    d.how.timeout_ms = ms
+    d
+  }
+
+  // How long connecting may take, with TLS's handshake (10 seconds).
+  fn connect_timeout(self, ms: Int) -> Dial {
+    var d = self
+    d.how.connect_ms = ms
+    d
+  }
+
+  // ------------------------------------------------------------ connections
+
+  // How many connections to have at once (10). Each carries one call at a
+  // time; one more waits for its turn.
+  fn connections(self, most: Int) -> Dial {
+    var d = self
+    d.how.most = most
+    d
+  }
+
+  // How long a connection may wait for its next call before it isn't used
+  // any more (60 seconds).
+  fn idle(self, ms: Int) -> Dial {
+    var d = self
+    d.how.idle_ms = ms
+    d
+  }
+
+  // What one answer may ask for.
+  fn limits(self, limits: Limits) -> Dial {
+    var d = self
+    d.how.limits = limits
+    d
+  }
+
+  // ------------------------------------------------------------ TLS
+
+  // Trusts the certificate authority of this file (PEM), not the system's.
+  fn with_ca(self, file: String) -> Dial {
+    var d = self
+    d.how.tls.ca_file = file
+    d
+  }
+
+  // Shows this certificate to a server that asks for one.
+  fn with_cert(self, cert: String, key: String) -> Dial {
+    var d = self
+    d.how.tls.cert = cert
+    d.how.tls.key = key
+    d
+  }
+
+  // Refuses a server on a private network: for an address that came from a
+  // stranger.
+  fn public_only(self) -> Dial {
+    var d = self
+    d.how.tls.public_only = true
+    d
+  }
+
+  // ------------------------------------------------------------ what goes along
+
+  // A header with every call (the header and http transports). Its value
+  // never shows in a failure, whatever the server answers.
+  fn header(self, name: String, value: String) -> Dial {
+    var d = self
+    d.how.headers[name] = value
+    d
+  }
+
+  // Told of the headers that came with each answer, and to which method.
+  fn on_headers(self, tell: fn(String, Map[String, String])) -> Dial {
+    var d = self
+    d.how.on_headers = tell
+    d
+  }
+
+  /*
+    Runs around every call: to log it, to time it, to try it again. The
+    first one added is the outermost.
+
+      .around(fn(method, next) {
+        let started = time.now_ms()
+        let answer = next()
+        print("{method}: {time.now_ms() - started} ms")
+        answer
+      })
+  */
+  fn around(self, run: fn(String, fn() -> Reader!) -> Reader!) -> Dial {
+    var d = self
+    d.how.around.push(Layer(run))
+    d
+  }
+
+  // ------------------------------------------------------------ connecting
+
+  // Checks the settings and opens the first connection.
+  fn connect(self) -> Client! {
+    let c = self.lazy()
+    c.try_out()
+    c
+  }
+
+  // The same without connecting: the first call does.
+  fn lazy(self) -> Client! {
+    let how = self.how.checked()
+    client(how, how.place(self.address)?, pool(how.most))
+  }
+}

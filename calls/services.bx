@@ -1,0 +1,113 @@
+/*
+  What a server answers: services with their methods, and the call that a
+  handler gets.
+*/
+
+import transports.framing.{Transport}
+import transports.links.{Link}
+import wire.kinds.{Protocol}
+import wire.reader.{Reader}
+import wire.writer.{Writer}
+
+/*
+  One call, as the handler sees it: who asks, and what came along.
+
+    get: fn(c: thrift.Call, id: String) -> Order! {
+      if c.header("shop") != "montreal" { return Forbidden("...") }
+*/
+type Call {
+  service: String
+  method: String
+  // The client's IP address; "" on a Unix socket.
+  address: String = ""
+  // Who the client's certificate says it is (.require_clients).
+  subject: String = ""
+  // The headers that came with it (the header and http transports).
+  headers: Map[String, String] = {}
+  protocol: Protocol = kinds.Binary
+  transport: Transport = framing.Framed
+  oneway: Bool = false
+  private answers: Channel[Header]? = none
+  private link: Link? = none
+  private early: Channel[Bytes]? = none
+
+  // A header, whatever the capitals; "" when it didn't come.
+  fn header(self, name: String) -> String {
+    let wanted = name.lower()
+    for key, value in self.headers {
+      if key.lower() == wanted {
+        return value
+      }
+    }
+    ""
+  }
+
+  // For the server: what came along, and where the answer's headers go.
+  fn with_headers(self, headers: Map[String, String], answers: Channel[Header]) -> Call {
+    var c = self
+    c.headers = headers
+    c.answers = answers
+    c
+  }
+
+  // Sends a header with the answer. Without an effect where the transport
+  // has none.
+  fn set_header(self, name: String, value: String) {
+    match self.answers {
+      some(ch) -> ch.send(Header(name, value))
+      none -> {}
+    }
+  }
+
+  /*
+    Whether the client closed its connection, for long work that nobody
+    waits for any more. (Over HTTP it's never known: false.)
+  */
+  fn left(self) -> Bool {
+    match self.link {
+      some(l) -> {
+        match l.arrived(0) {
+          ok(some(b)) -> {
+            // Its next call came already: the connection gets it later.
+            match self.early {
+              some(ch) -> ch.send(b)
+              none -> {}
+            }
+            false
+          }
+          ok(none) -> true
+          err(_) -> false
+        }
+      }
+      none -> false
+    }
+  }
+}
+
+// A call over a connection. A certificate is known once bytes came.
+fn call_over(link: Link, early: Channel[Bytes], address: String) -> Call {
+  Call("", "", address: address, subject: link.subject(), link: link, early: early)
+}
+
+type Header {
+  name: String
+  value: String
+}
+
+// A method of a service. The generated code makes them.
+type Method {
+  name: String
+  oneway: Bool
+  // Reads the arguments, runs the handler and writes what it gave.
+  run: fn(Call, Reader, Writer) -> Writer!
+}
+
+type Service {
+  name: String
+  methods: List[Method]
+}
+
+// What stands around each call: it runs `next`, or doesn't.
+type Around {
+  run: fn(Call, fn(Call) -> Writer!) -> Writer!
+}

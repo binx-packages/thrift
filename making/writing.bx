@@ -1,0 +1,273 @@
+/*
+  What every part of the generator uses: the lines written so far, and how
+  a type of a .thrift file is called, written and read in BinX.
+*/
+
+import idl.model.{StructDef}
+import making.program.{Names, Program, Shape}
+
+type Code {
+  program: Program
+  // The file that is being written, by its place in the program.
+  file: Int
+  lines: List[String] = []
+  indent: Int = 0
+  // Numbers the variables, so that no two in a function are the same.
+  count: Int = 0
+
+  // ------------------------------------------------------------ lines
+
+  var fn line(self, text: String) {
+    self.lines.push(text == "" ? "" : "{"  ".repeat(self.indent)}{text}")
+  }
+
+  // A line that opens a block, which `end` closes.
+  var fn begin(self, text: String) {
+    self.line("{text} \{")
+    self.indent += 1
+  }
+
+  var fn end(self) {
+    self.indent -= 1
+    self.line("}")
+  }
+
+  // What the .thrift file says about something, as // lines above it.
+  var fn doc(self, text: String) {
+    if text == "" {
+      return
+    }
+    for l in text.split("\n") {
+      self.line("// {l}".trim_end())
+    }
+  }
+
+  var fn next(self) -> Int {
+    self.count += 1
+    self.count
+  }
+
+  // ------------------------------------------------------------ names
+
+  // The names in the file being written.
+  fn own(self) -> Names {
+    self.program.names[self.file]
+  }
+
+  // A name of any file: Order here, shared_thrift.Money from there.
+  fn reach(self, file: Int, name: String) -> String {
+    file == self.file ? name : "{self.program.modules[file]}.{name}"
+  }
+
+  fn struct_name(self, file: Int, s: StructDef) -> String {
+    self.reach(file, self.program.names[file].types[s.name] ?? "")
+  }
+
+  fn enum_name(self, file: Int, at: Int) -> String {
+    let e = self.program.enum_of(file, at)
+    self.reach(file, self.program.names[file].types[e.name] ?? "")
+  }
+
+  // The end of the methods read_... and write_...: shop_thrift_order.
+  fn method_name(self, file: Int, name: String) -> String {
+    "{self.program.modules[file]}_{self.program.names[file].stems[name] ?? ""}"
+  }
+
+  fn type_text(self, shape: Shape) -> String {
+    match shape {
+      BaseShape(kind, name) -> match name {
+        "binary" -> "Bytes"
+        "string", "uuid" -> "String"
+        "bool" -> "Bool"
+        "double" -> "Float"
+        _ -> "Int"
+      }
+      EnumShape(file, at) -> self.enum_name(file, at)
+      StructShape(file, at) -> self.struct_name(file, self.program.struct_of(file, at))
+      ListShape(item) -> "List[{self.type_text(item)}]"
+      SetShape(item) -> "List[{self.type_text(item)}]"
+      MapShape(key, value) -> {
+        if self.plain_key(key) {
+          "Map[{self.key_text(key)}, {self.type_text(value)}]"
+        } else {
+          "List[thrift.Entry[{self.type_text(key)}, {self.type_text(value)}]]"
+        }
+      }
+    }
+  }
+
+  private fn key_text(self, key: Shape) -> String {
+    match key {
+      EnumShape(_, _) -> "Int"
+      _ -> self.type_text(key)
+    }
+  }
+
+  // Whether a Map can have it as its key.
+  fn plain_key(self, key: Shape) -> Bool {
+    match key {
+      BaseShape(kind, name) -> name != "binary" and name != "bool" and name != "double"
+      EnumShape(_, _) -> true
+      _ -> false
+    }
+  }
+
+  // ------------------------------------------------------------ one value
+
+  // Lines that write `value`, which is a variable or a field.
+  var fn put(self, shape: Shape, value: String) {
+    match shape {
+      BaseShape(kind, name) -> {
+        let method = if name == "bool" { "bool" } else { name }
+        self.line("self.{method}({value})")
+      }
+      EnumShape(_, _) -> self.line("self.i32({value}.number())")
+      StructShape(file, at) -> {
+        self.line("self.write_{self.method_name(file, self.program.struct_of(file, at).name)}({value})")
+      }
+      ListShape(item) -> {
+        let n = self.next()
+        self.line("self.list({kind_of(item)}, {value}.len())")
+        self.begin("for x{n} in {value}")
+        self.put(item, "x{n}")
+        self.end()
+      }
+      SetShape(item) -> {
+        let n = self.next()
+        self.line("self.list({kind_of(item)}, {value}.len())")
+        self.line("var had{n}: Map[String, Bool] = \{}")
+        self.begin("for x{n} in {value}")
+        self.line("let at{n} = self.len()")
+        self.put(item, "x{n}")
+        self.line("let key{n} = self.since(at{n})")
+        self.line("self.only_once(had{n}.has(key{n}))")
+        self.line("had{n}[key{n}] = true")
+        self.end()
+      }
+      MapShape(key, of) -> self.put_map(key, of, value)
+    }
+  }
+
+  private var fn put_map(self, key: Shape, of: Shape, value: String) {
+    let n = self.next()
+    self.line("self.map({kind_of(key)}, {kind_of(of)}, {value}.len())")
+    if self.plain_key(key) {
+      self.begin("for k{n}, x{n} in {value}")
+      match key {
+        EnumShape(_, _) -> self.line("self.i32(k{n})")
+        _ -> self.put(key, "k{n}")
+      }
+      self.put(of, "x{n}")
+      self.end()
+      return
+    }
+    self.line("var had{n}: Map[String, Bool] = \{}")
+    self.begin("for x{n} in {value}")
+    self.line("let at{n} = self.len()")
+    self.put(key, "x{n}.key")
+    self.line("let key{n} = self.since(at{n})")
+    self.line("self.only_once(had{n}.has(key{n}))")
+    self.line("had{n}[key{n}] = true")
+    self.put(of, "x{n}.value")
+    self.end()
+  }
+
+  /*
+    Lines that read a value. The answer is what holds it: a new variable,
+    or a call that can only stand after `let x =` or `x =`.
+  */
+  var fn get(self, shape: Shape, item: Bool) -> String {
+    match shape {
+      BaseShape(kind, name) -> if name == "bool" and item { "self.bool_item()" } else { "self.{name}()" }
+      EnumShape(file, at) -> {
+        let n = self.next()
+        let e = self.program.enum_of(file, at)
+        self.line("let n{n} = self.i32()")
+        let from = "{self.program.names[file].stems[e.name] ?? ""}_from_number"
+        "{self.reach(file, from)}(n{n})"
+      }
+      StructShape(file, at) -> "self.read_{self.method_name(file, self.program.struct_of(file, at).name)}()"
+      ListShape(of) -> {
+        let n = self.next()
+        self.line("let n{n} = self.list({kind_of(of)})")
+        self.line("var v{n}: {self.type_text(shape)} = []")
+        self.begin("for _ in 0..n{n}")
+        let x = self.get(of, true)
+        self.line("let x{n} = {x}")
+        self.line("v{n}.push(x{n})")
+        self.end()
+        "v{n}"
+      }
+      SetShape(of) -> {
+        let n = self.next()
+        self.line("let n{n} = self.set({kind_of(of)})")
+        self.line("var v{n}: {self.type_text(shape)} = []")
+        self.line("var had{n}: Map[String, Bool] = \{}")
+        self.begin("for _ in 0..n{n}")
+        self.line("let at{n} = self.position()")
+        let x = self.get(of, true)
+        self.line("let x{n} = {x}")
+        self.line("let key{n} = self.since(at{n})?")
+        self.begin("if not had{n}.has(key{n})")
+        self.line("had{n}[key{n}] = true")
+        self.line("v{n}.push(x{n})")
+        self.end()
+        self.end()
+        "v{n}"
+      }
+      MapShape(key, of) -> self.get_map(shape, key, of)
+    }
+  }
+
+  private var fn get_map(self, whole: Shape, key: Shape, of: Shape) -> String {
+    let n = self.next()
+    let plain = self.plain_key(key)
+    self.line("let n{n} = self.map({kind_of(key)}, {kind_of(of)})")
+    self.line("var v{n}: {self.type_text(whole)} = {plain ? "\{}" : "[]"}")
+    if not plain {
+      self.line("var had{n}: Map[String, Int] = \{}")
+    }
+    self.begin("for _ in 0..n{n}")
+    if not plain {
+      self.line("let at{n} = self.position()")
+    }
+
+    let k = match key {
+      EnumShape(_, _) -> "self.i32()"
+      _ -> self.get(key, true)
+    }
+    self.line("let k{n} = {k}")
+    if not plain {
+      self.line("let key{n} = self.since(at{n})?")
+    }
+    let x = self.get(of, true)
+    self.line("let x{n} = {x}")
+
+    // The same key again: the last one counts.
+    if plain {
+      self.line("v{n}[k{n}] = x{n}")
+    } else {
+      self.begin("match had{n}[key{n}]")
+      self.line("some(i) -> v{n}[i] = thrift.Entry(k{n}, x{n})")
+      self.begin("none ->")
+      self.line("had{n}[key{n}] = v{n}.len()")
+      self.line("v{n}.push(thrift.Entry(k{n}, x{n}))")
+      self.end()
+      self.end()
+    }
+    self.end()
+    "v{n}"
+  }
+}
+
+// The number of a type's kind on the wire (wire/kinds.bx).
+fn kind_of(shape: Shape) -> Int {
+  match shape {
+    BaseShape(kind, _) -> kind
+    EnumShape(_, _) -> 8
+    StructShape(_, _) -> 12
+    MapShape(_, _) -> 13
+    SetShape(_) -> 14
+    ListShape(_) -> 15
+  }
+}

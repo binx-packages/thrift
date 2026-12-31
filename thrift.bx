@@ -1,0 +1,33 @@
+/*
+  Apache Thrift for BinX: programs in different languages that call each
+  other, by the types and services of a .thrift file.
+
+    thrift.generate(...)            makes BinX code from .thrift files (README)
+    thrift.connect("host:9090")     a client's connections
+    thrift.server()                 a server
+    thrift.writer, thrift.reader    a struct's bytes, for the generated code
+*/
+
+
+export calls.failures.{Problem, bad_call, exception, exception_in, no_answer, problem_of}
+export calls.services.{Call, Method, Service}
+export client.clients.{Client}
+export client.settings.{Dial}
+export making.files.{Made, Wanted, generate}
+export server.servers.{Running, Server, server}
+export transports.framing.{Transport}
+export wire.entries.{Entry}
+export wire.kinds.{Protocol}
+export wire.limits.{Limits}
+export wire.reader.{Reader, reader, reader_with}
+export wire.writer.{Writer, writer}
+
+// How to reach a server, with settings: end them with .connect().
+fn dial(address: String) -> Dial {
+  Dial(address)
+}
+
+// Connects with the usual settings: framed messages in the binary protocol.
+fn connect(address: String) -> Client! {
+  dial(address).connect()
+}

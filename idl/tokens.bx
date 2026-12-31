@@ -48,11 +48,11 @@ fn tokens(source: String, path: String) -> List[Token]! {
     }
 
     // Comments: # and // to the end of the line, /* ... */ over several.
-    if c == 35 or source.slice(at, at + 2) == "//" {
+    if c == 35 or starts_at(source, at, "//") {
       at = source.find("\n", at) ?? size
       continue
     }
-    if source.slice(at, at + 2) == "/*" {
+    if starts_at(source, at, "/*") {
       let end = match source.find("*/", at + 2) {
         some(n) -> n
         none -> return Invalid("{path}:{line}: the comment that begins here has no end (*/)")
@@ -88,6 +88,10 @@ fn tokens(source: String, path: String) -> List[Token]! {
   }
   out.push(Token(End, "the end of the file", line))
   out
+}
+
+private fn starts_at(source: String, at: Int, word: String) -> Bool {
+  at + word.len() <= source.len() and source.slice(at, at + word.len()) == word
 }
 
 private fn is_letter(c: Int) -> Bool {
@@ -193,7 +197,8 @@ private fn quoted(source: String, start: Int, path: String, line: Int) -> Text! 
   while true {
     let next = source.find_any([mark, "\\", "\n"], at)
     let end = next ?? source.len()
-    if end >= source.len() or source.byte(end) == 10 {
+    let cut = end >= source.len() or source.byte(end) == 10 or source.byte(end) == 92 and end + 1 == source.len()
+    if cut {
       return Invalid("{path}:{line}: the text that begins here has no end ({mark})")
     }
     parts.push(source.slice(at, end))
