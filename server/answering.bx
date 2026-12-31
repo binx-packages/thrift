@@ -72,7 +72,7 @@ type Desk {
     call.protocol = protocol
 
     var w = writer(protocol)
-    w.envelope(e.name, REPLY, e.sequence)
+    w.envelope(m.name, REPLY, e.sequence)
     // A client that doesn't expect an answer would take it for the answer
     // to its next call.
     let silent = m.oneway or e.sort == ONEWAY
@@ -87,6 +87,9 @@ type Desk {
 
   private fn finished(self, m: Method, call: Call, r: Reader, w: Writer) -> Bytes! {
     let got = self.run(m, call, r, w)
+    if m.oneway {
+      return "".to_bytes()
+    }
     got.done()
   }
 
@@ -127,7 +130,9 @@ type Desk {
 
   private fn refusal(self, e: Envelope, protocol: Protocol, why: Error) -> Bytes! {
     var w = writer(protocol)
-    w.envelope(e.name, EXCEPTION, e.sequence)
+    // As the method's own name: "Shop:get" was only for finding it.
+    let name = e.name.slice((e.name.find(":") ?? -1) + 1, e.name.len())
+    w.envelope(name, EXCEPTION, e.sequence)
     w.write_problem(problem_of(why) ?? failures.Internal, why.message)
     w.done()
   }

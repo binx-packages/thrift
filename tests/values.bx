@@ -1,0 +1,99 @@
+/*
+  The values that interop/go/values.go writes too: their bytes, as the
+  official Go library writes them, are in tests/data/golden.txt.
+*/
+
+import fs
+import math
+import shared_thrift
+import shop_thrift.{Everything, Line, Order}
+import thrift
+
+let ORDER_ID = "550e8400-e29b-41d4-a716-446655440000"
+
+fn order() -> Order! {
+  Order(
+    id: ORDER_ID,
+    lines: [
+      Line("latte", 525, shared_thrift.SizeLarge, ["no sugar", "hot"]),
+      Line("crêpe", -1),
+    ],
+    status: shop_thrift.StatusLate,
+    total: shared_thrift.Money(1437),
+    payment: shop_thrift.PaymentCash(2000),
+    paid: true,
+    gift: true,
+    weight: 2.5,
+    photo: Bytes.from_list([0, 1, 255, 128]) ?? "".to_bytes(),
+    tags: ["takeaway"],
+    stock: {"latte": 40},
+    tiny: -128,
+    small: 32767,
+    note: none,
+    history: {7: ["on the counter"]},
+    change: [thrift.Entry(shared_thrift.Money(5), 3)],
+    number: -9223372036854775807 - 1,
+  )
+}
+
+fn everything(blobs: Bool) -> Everything {
+  var long: List[Int] = []
+  for i in 0..20 {
+    long.push(i * 100)
+  }
+  var e = Everything(
+    flags: [[true, false], [], [true]],
+    deep: {-5: {1099511627776: [ORDER_ID]}},
+    sets: [[1, -300]],
+    odd: [[thrift.Entry(true, math.float_from_bits(9218868437227405312))], [thrift.Entry(false, -0.125)]],
+    payments: [shop_thrift.PaymentCard("4242"), shop_thrift.PaymentSwap(Line("bagel"))],
+    states: [shop_thrift.StatusPaid],
+    inside: Everything(sets: [long]),
+    below: -7,
+    by_id: {ORDER_ID: 1e300},
+    photos: ["".to_bytes(), "four".to_bytes(), "five5".to_bytes()],
+    coins: [shared_thrift.Money(25)],
+  )
+  if blobs {
+    e.blobs = [thrift.Entry(Bytes.from_list([0, 255]) ?? "".to_bytes(), "ok".to_bytes())]
+  }
+  e
+}
+
+// The official bytes of a value in a protocol.
+fn golden(value: String, protocol: String) -> Bytes! {
+  for l in fs.read("tests/data/golden.txt")?.split("\n") {
+    let parts = l.split("|")
+    if parts.len() == 3 and parts[0] == value and parts[1] == protocol {
+      return from_hex(parts[2])
+    }
+  }
+  NotFound("no {value} in {protocol}")
+}
+
+// "80 01 00" -> the bytes
+fn from_hex(text: String) -> Bytes {
+  let digits = text.replace(" ", "").replace("\n", "").lower()
+  var out: List[Byte] = []
+  for i in 0..digits.len() / 2 {
+    out.push(digit(digits.byte(2 * i)) * 16 + digit(digits.byte(2 * i + 1)))
+  }
+  out.to_bytes()
+}
+
+private fn digit(c: Int) -> Int {
+  c > 96 ? c - 87 : c - 48
+}
+
+// A failure's kind, to compare.
+fn kind(e: Error) -> String {
+  match e.kind {
+    NotFound -> "NotFound"
+    Invalid -> "Invalid"
+    Unauthorized -> "Unauthorized"
+    Forbidden -> "Forbidden"
+    Conflict -> "Conflict"
+    Unavailable -> "Unavailable"
+    _ -> "Failed"
+  }
+}

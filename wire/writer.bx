@@ -233,6 +233,9 @@ type Writer {
       return broken(self.bad)
     }
     let data = self.out.to_bytes()
+    if data.len() == 0 {
+      return broken("nothing was written")
+    }
     match self.protocol {
       Json -> to_json(data, self.head)
       SimpleJson -> to_simple_json(data, self.names)

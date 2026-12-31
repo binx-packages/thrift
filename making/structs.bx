@@ -172,7 +172,9 @@ extend Code {
       self.line("// A field that this program doesn't know, by its number.")
       self.line("{self.own().cases["{s.name}."] ?? ""}(id: Int)")
     } else {
-      self.begin("{hidden ? "private " : ""}type {name}")
+      // More arguments than a function takes: the type is what callers give.
+      let given = s.name.ends_with(" Args") and s.fields.len() > 7
+      self.begin("{hidden and not given ? "private " : ""}type {name}")
       for f in self.fields_of(self.file, s)? {
         self.doc(f.def.doc)
         self.line("{f.name}: {f.text}{f.given == "" ? "" : " = {f.given}"}")
@@ -249,7 +251,10 @@ extend Code {
       self.line("{self.own().cases["{s.name}."] ?? ""}(id) -> self.refuse(\"{s.name}: this program doesn't know its field \{id}\")")
       self.end()
     } else {
-      for f in self.fields_of(self.file, s)? {
+      // By their numbers, as the other libraries write them.
+      var fields = self.fields_of(self.file, s)
+      fields.sort_by(fn(f) => f.def.id)
+      for f in fields {
         if f.optional {
           self.begin("match v.{f.name}")
           self.begin("some(x) ->")

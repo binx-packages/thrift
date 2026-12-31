@@ -32,6 +32,15 @@ fn quote(text: String) -> String {
   json.encode(text)
 }
 
+// 3 and 1e+300, as the other libraries write them.
+private fn number_text(x: Float) -> String {
+  let text = "{x}"
+  if text.ends_with(".0") {
+    return text.slice(0, text.len() - 2)
+  }
+  text.contains("e-") ? text : text.replace("e", "e+")
+}
+
 private type Making {
   data: Bytes
   plain: Bool
@@ -103,7 +112,7 @@ private type Making {
     } else if x == -math.pow(10.0, 400.0) {
       self.out.push("\"-Infinity\"")
     } else {
-      self.bare("{x}", key)
+      self.bare(number_text(x), key)
     }
   }
 

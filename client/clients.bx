@@ -147,6 +147,7 @@ type Client {
       let why = r.read_problem(method)
       return self.hide(why)
     }
+    // Most servers leave the service's name out of the answer.
     if e.name != w.called and "{self.service}:{e.name}" != w.called {
       return problem(failures.WrongMethod, "thrift: {method}: the answer is to another method")
     }

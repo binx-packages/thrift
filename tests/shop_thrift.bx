@@ -1,0 +1,2065 @@
+// Made from shop.thrift by thrift.generate. Change that file and make this one
+// again; changes here would be lost.
+//
+// A café's orders.
+
+import shared_thrift
+import thrift
+
+// Where an order is.
+enum Status {
+  StatusNew
+  // The card was charged.
+  StatusPaid
+  StatusReady
+  StatusLate
+  // A number that this program doesn't know.
+  StatusUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      StatusNew -> 0
+      StatusPaid -> 1
+      StatusReady -> 7
+      StatusLate -> -1
+      StatusUnlisted(n) -> n
+    }
+  }
+
+  // As the .thrift file calls it.
+  fn name(self) -> String {
+    match self {
+      StatusNew -> "STATUS_NEW"
+      StatusPaid -> "STATUS_PAID"
+      StatusReady -> "STATUS_READY"
+      StatusLate -> "STATUS_LATE"
+      StatusUnlisted(n) -> "{n}"
+    }
+  }
+}
+
+fn status_from_number(n: Int) -> Status {
+  match n {
+    0 -> StatusNew
+    1 -> StatusPaid
+    7 -> StatusReady
+    -1 -> StatusLate
+    _ -> StatusUnlisted(n)
+  }
+}
+
+fn status_from_name(name: String) -> Status? {
+  match name {
+    "STATUS_NEW" -> StatusNew
+    "STATUS_PAID" -> StatusPaid
+    "STATUS_READY" -> StatusReady
+    "STATUS_LATE" -> StatusLate
+    _ -> none
+  }
+}
+
+type Line {
+  item: String
+  cents: Int = 0
+  size: shared_thrift.Size = shared_thrift.SizeSmall
+  notes: List[String]? = none
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_line(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_line(data: Bytes) -> Line! {
+  read_line(thrift.reader(data, "binary")?)
+}
+
+fn decode_line_as(data: Bytes, protocol: thrift.Protocol) -> Line! {
+  read_line(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_line(from: thrift.Reader) -> Line! {
+  var r = from
+  let v = r.read_shop_thrift_line()
+  r.finish()
+  v
+}
+
+enum Payment {
+  PaymentCash(cash: Int)
+  PaymentCard(card: String)
+  PaymentSwap(swap: Line)
+  // A field that this program doesn't know, by its number.
+  PaymentUnlisted(id: Int)
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_payment(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_payment(data: Bytes) -> Payment! {
+  read_payment(thrift.reader(data, "binary")?)
+}
+
+fn decode_payment_as(data: Bytes, protocol: thrift.Protocol) -> Payment! {
+  read_payment(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_payment(from: thrift.Reader) -> Payment! {
+  var r = from
+  let v = r.read_shop_thrift_payment()
+  r.finish()
+  v
+}
+
+type Order {
+  id: String
+  city: String = "Montreal"
+  lines: List[Line] = []
+  status: Status = StatusNew
+  total: shared_thrift.Money? = none
+  payment: Payment? = none
+  paid: Bool = false
+  gift: Bool? = none
+  weight: Float = 0.0
+  photo: Bytes = "".to_bytes()
+  tags: List[String] = []
+  stock: Map[String, Int] = {}
+  tiny: Int = 0
+  small: Int = 0
+  note: String? = "ring the bell"
+  history: Map[Int, List[String]] = {}
+  change: List[thrift.Entry[shared_thrift.Money, Int]] = []
+  number: Int = 0
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_order(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_order(data: Bytes) -> Order! {
+  read_order(thrift.reader(data, "binary")?)
+}
+
+fn decode_order_as(data: Bytes, protocol: thrift.Protocol) -> Order! {
+  read_order(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_order(from: thrift.Reader) -> Order! {
+  var r = from
+  let v = r.read_shop_thrift_order()
+  r.finish()
+  v
+}
+
+// Every way of putting values together.
+type Everything {
+  flags: List[List[Bool]] = []
+  deep: Map[Int, Map[Int, List[String]]] = {}
+  sets: List[List[Int]] = []
+  odd: List[List[thrift.Entry[Bool, Float]]] = []
+  blobs: List[thrift.Entry[Bytes, Bytes]] = []
+  payments: List[Payment] = []
+  states: List[Status] = []
+  inside: Everything? = none
+  below: Int = 0
+  by_id: Map[String, Float] = {}
+  photos: List[Bytes] = []
+  coins: List[shared_thrift.Money] = []
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_everything(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_everything(data: Bytes) -> Everything! {
+  read_everything(thrift.reader(data, "binary")?)
+}
+
+fn decode_everything_as(data: Bytes, protocol: thrift.Protocol) -> Everything! {
+  read_everything(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_everything(from: thrift.Reader) -> Everything! {
+  var r = from
+  let v = r.read_shop_thrift_everything()
+  r.finish()
+  v
+}
+
+type Strict {
+  line: Line
+  sure: Bool
+  size: shared_thrift.Size
+  count: Int = 3
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_strict(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_strict(data: Bytes) -> Strict! {
+  read_strict(thrift.reader(data, "binary")?)
+}
+
+fn decode_strict_as(data: Bytes, protocol: thrift.Protocol) -> Strict! {
+  read_strict(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_strict(from: thrift.Reader) -> Strict! {
+  var r = from
+  let v = r.read_shop_thrift_strict()
+  r.finish()
+  v
+}
+
+// An older Order: it has fewer fields, and one of another kind.
+type OldOrder {
+  id: String = ""
+  status: String = ""
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_old_order(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_old_order(data: Bytes) -> OldOrder! {
+  read_old_order(thrift.reader(data, "binary")?)
+}
+
+fn decode_old_order_as(data: Bytes, protocol: thrift.Protocol) -> OldOrder! {
+  read_old_order(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_old_order(from: thrift.Reader) -> OldOrder! {
+  var r = from
+  let v = r.read_shop_thrift_old_order()
+  r.finish()
+  v
+}
+
+type NotFound_ {
+  id: String = ""
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_not_found(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+
+  // As a failure, to return from a function.
+  fn failure(self) -> Error {
+    var w = thrift.writer("binary")
+    w.write_shop_thrift_not_found(self)
+    thrift.exception("NotFound", "NotFound", "shop_thrift.NotFound", w)
+  }
+}
+
+fn decode_not_found(data: Bytes) -> NotFound_! {
+  read_not_found(thrift.reader(data, "binary")?)
+}
+
+fn decode_not_found_as(data: Bytes, protocol: thrift.Protocol) -> NotFound_! {
+  read_not_found(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_not_found(from: thrift.Reader) -> NotFound_! {
+  var r = from
+  let v = r.read_shop_thrift_not_found()
+  r.finish()
+  v
+}
+
+// The NotFound in a failure, when that's what it is.
+fn not_found_of(e: Error) -> NotFound_? {
+  match thrift.exception_in(e, "shop_thrift.NotFound") {
+    some(data) -> (decode_not_found(data) catch _ { none })
+    none -> none
+  }
+}
+
+type SoldOut {
+  item: String = ""
+  left: Int = 0
+  reason: String? = none
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shop_thrift_sold_out(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+
+  // As a failure, to return from a function.
+  fn failure(self) -> Error {
+    var w = thrift.writer("binary")
+    w.write_shop_thrift_sold_out(self)
+    thrift.exception("Conflict", self.reason ?? "SoldOut", "shop_thrift.SoldOut", w)
+  }
+}
+
+fn decode_sold_out(data: Bytes) -> SoldOut! {
+  read_sold_out(thrift.reader(data, "binary")?)
+}
+
+fn decode_sold_out_as(data: Bytes, protocol: thrift.Protocol) -> SoldOut! {
+  read_sold_out(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_sold_out(from: thrift.Reader) -> SoldOut! {
+  var r = from
+  let v = r.read_shop_thrift_sold_out()
+  r.finish()
+  v
+}
+
+// The SoldOut in a failure, when that's what it is.
+fn sold_out_of(e: Error) -> SoldOut? {
+  match thrift.exception_in(e, "shop_thrift.SoldOut") {
+    some(data) -> (decode_sold_out(data) catch _ { none })
+    none -> none
+  }
+}
+
+let MAX_LINES: Int = 50
+
+let CITY: String = "Montr\"éal\" \{H2X\}"
+
+let GST: Float = 0.05
+
+let CITIES: List[String] = ["Montreal", "Quebec", "Laval"]
+
+let PRICES: Map[String, Int] = {"latte": 525, "bagel": 325}
+
+let WORDS: Map[Int, String] = {1: "paid", -1: "late"}
+
+let FIRST: Line = Line(item: "latte", size: shared_thrift.SizeLarge)
+
+fn magic() -> Bytes {
+  "BX\n".to_bytes()
+}
+
+let USUAL: Status = StatusPaid
+
+let SAME: Int = 50
+
+let SMALL_ONES: List[Int] = [1, 2, -128]
+
+let NOBODY: String = "00000000-0000-0000-0000-00000000000a"
+
+let KNOWN: List[thrift.Entry[shared_thrift.Money, Bool]] = [thrift.Entry(shared_thrift.Money(amount: 5), true)]
+
+let CASH: Payment = PaymentCash(500)
+
+let OPEN: Bool = true
+
+let LEAST: Int = -9223372036854775807 - 1
+
+let WHOLE: Float = 3.0
+
+// ================================================================ Shop
+
+type ShopClient {
+  client: thrift.Client
+
+  // One order, by its number.
+  fn get_order(self, id: String) -> Order! {
+    ask_shop_get_order(self.client, id)
+  }
+
+  fn save_order(self, order: Order, again: Bool) -> ! {
+    ask_shop_save_order(self.client, order, again)
+  }
+
+  fn count(self) -> Int! {
+    ask_shop_count(self.client)
+  }
+
+  fn visit(self, page: String) -> ! {
+    ask_shop_visit(self.client, page)
+  }
+
+  fn many(self, args: ShopManyArgs) -> List[Status]! {
+    ask_shop_many(self.client, args)
+  }
+
+  fn type(self, match_: String, w_: String) -> String! {
+    ask_shop_type(self.client, match_, w_)
+  }
+
+  fn ping(self, word: String) -> String! {
+    shared_thrift.ask_health_ping(self.client, word)
+  }
+}
+
+fn shop_client(client: thrift.Client) -> ShopClient {
+  ShopClient(client)
+}
+
+// The functions that answer Shop's calls.
+type ShopServer {
+  // One order, by its number.
+  get_order: fn(thrift.Call, String) -> Order!
+  save_order: fn(thrift.Call, Order, Bool) -> !
+  count: fn(thrift.Call) -> Int!
+  visit: fn(thrift.Call, String) -> !
+  many: fn(thrift.Call, ShopManyArgs) -> List[Status]!
+  type: fn(thrift.Call, String, String) -> String!
+  ping: fn(thrift.Call, String) -> String!
+}
+
+fn shop_service(s: ShopServer) -> thrift.Service {
+  thrift.Service("Shop", [
+    thrift.Method("getOrder", false, fn(c, r, w) => answer_shop_get_order(c, r, w, s.get_order)),
+    thrift.Method("saveOrder", false, fn(c, r, w) => answer_shop_save_order(c, r, w, s.save_order)),
+    thrift.Method("count", false, fn(c, r, w) => answer_shop_count(c, r, w, s.count)),
+    thrift.Method("visit", true, fn(c, r, w) => answer_shop_visit(c, r, w, s.visit)),
+    thrift.Method("many", false, fn(c, r, w) => answer_shop_many(c, r, w, s.many)),
+    thrift.Method("type", false, fn(c, r, w) => answer_shop_type(c, r, w, s.type)),
+    thrift.Method("ping", false, fn(c, r, w) => shared_thrift.answer_health_ping(c, r, w, s.ping)),
+  ])
+}
+
+fn ask_shop_get_order(to: thrift.Client, id: String) -> Order! {
+  var w = to.begin("getOrder", false)
+  w.write_shop_thrift_shop_get_order_args(ShopGetOrderArgs(id))
+  var r = to.ask("getOrder", w)
+  let got = r.read_shop_thrift_shop_get_order_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  match got.failure0 {
+    some(x) -> return to.hide(x.failure())
+    none -> {}
+  }
+  match got.failure1 {
+    some(x) -> return to.hide(x.failure())
+    none -> {}
+  }
+  thrift.no_answer("getOrder")
+}
+
+fn answer_shop_get_order(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, String) -> Order!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_get_order_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = ShopGetOrderResult()
+  match run(c, args.id) {
+    ok(x) -> answer.success = x
+    err(e) -> {
+      var known = false
+      match not_found_of(e) {
+        some(x) -> {
+          answer.failure0 = x
+          known = true
+        }
+        none -> {}
+      }
+      match shared_thrift.closed_of(e) {
+        some(x) -> {
+          answer.failure1 = x
+          known = true
+        }
+        none -> {}
+      }
+      if not known {
+        return e
+      }
+    }
+  }
+  var w = to
+  w.write_shop_thrift_shop_get_order_result(answer)
+  w
+}
+
+fn ask_shop_save_order(to: thrift.Client, order: Order, again: Bool) -> ! {
+  var w = to.begin("saveOrder", false)
+  w.write_shop_thrift_shop_save_order_args(ShopSaveOrderArgs(order, again))
+  var r = to.ask("saveOrder", w)
+  let got = r.read_shop_thrift_shop_save_order_result()
+  r.finish()
+  match got.failure0 {
+    some(x) -> return to.hide(x.failure())
+    none -> {}
+  }
+}
+
+fn answer_shop_save_order(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, Order, Bool) -> !,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_save_order_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = ShopSaveOrderResult()
+  match run(c, args.order, args.again) {
+    ok -> {}
+    err(e) -> {
+      var known = false
+      match sold_out_of(e) {
+        some(x) -> {
+          answer.failure0 = x
+          known = true
+        }
+        none -> {}
+      }
+      if not known {
+        return e
+      }
+    }
+  }
+  var w = to
+  w.write_shop_thrift_shop_save_order_result(answer)
+  w
+}
+
+fn ask_shop_count(to: thrift.Client) -> Int! {
+  var w = to.begin("count", false)
+  w.write_shop_thrift_shop_count_args(ShopCountArgs())
+  var r = to.ask("count", w)
+  let got = r.read_shop_thrift_shop_count_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("count")
+}
+
+fn answer_shop_count(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call) -> Int!,
+) -> thrift.Writer! {
+  var r = from
+  let _ = r.read_shop_thrift_shop_count_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = ShopCountResult()
+  match run(c) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_shop_thrift_shop_count_result(answer)
+  w
+}
+
+fn ask_shop_visit(to: thrift.Client, page: String) -> ! {
+  var w = to.begin("visit", true)
+  w.write_shop_thrift_shop_visit_args(ShopVisitArgs(page))
+  to.tell("visit", w)
+}
+
+fn answer_shop_visit(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, String) -> !,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_visit_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  run(c, args.page)
+  to
+}
+
+fn ask_shop_many(to: thrift.Client, args: ShopManyArgs) -> List[Status]! {
+  var w = to.begin("many", false)
+  w.write_shop_thrift_shop_many_args(args)
+  var r = to.ask("many", w)
+  let got = r.read_shop_thrift_shop_many_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("many")
+}
+
+fn answer_shop_many(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, ShopManyArgs) -> List[Status]!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_many_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = ShopManyResult()
+  match run(c, args) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_shop_thrift_shop_many_result(answer)
+  w
+}
+
+fn ask_shop_type(to: thrift.Client, match_: String, w_: String) -> String! {
+  var w = to.begin("type", false)
+  w.write_shop_thrift_shop_type_args(ShopTypeArgs(match_, w_))
+  var r = to.ask("type", w)
+  let got = r.read_shop_thrift_shop_type_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("type")
+}
+
+fn answer_shop_type(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, String, String) -> String!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shop_thrift_shop_type_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = ShopTypeResult()
+  match run(c, args.match, args.w) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_shop_thrift_shop_type_result(answer)
+  w
+}
+
+private type ShopGetOrderArgs {
+  id: String = ""
+}
+
+private type ShopGetOrderResult {
+  success: Order? = none
+  failure0: NotFound_? = none
+  failure1: shared_thrift.Closed_? = none
+}
+
+private type ShopSaveOrderArgs {
+  order: Order
+  again: Bool = true
+}
+
+private type ShopSaveOrderResult {
+  failure0: SoldOut? = none
+}
+
+private type ShopCountArgs {
+}
+
+private type ShopCountResult {
+  success: Int? = none
+}
+
+private type ShopVisitArgs {
+  page: String = ""
+}
+
+type ShopManyArgs {
+  a: Int = 0
+  b: Int = 0
+  c: Int = 0
+  d: Int = 0
+  e: String = ""
+  f: Bool = false
+  g: Float = 0.0
+  h: Status = StatusNew
+}
+
+private type ShopManyResult {
+  success: List[Status]? = none
+}
+
+private type ShopTypeArgs {
+  match: String = ""
+  w: String = ""
+}
+
+private type ShopTypeResult {
+  success: String? = none
+}
+
+// ================================================================ on the wire
+
+extend thrift.Writer {
+  var fn write_shop_thrift_line(self, v: Line) {
+    let was = self.open()
+    self.field(11, 1, "item")
+    self.string(v.item)
+    self.field(8, 2, "cents")
+    self.i32(v.cents)
+    self.field(8, 3, "size")
+    self.i32(v.size.number())
+    match v.notes {
+      some(x) -> {
+        self.field(15, 4, "notes")
+        self.list(11, x.len())
+        for x1 in x {
+          self.string(x1)
+        }
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_payment(self, v: Payment) {
+    let was = self.open()
+    match v {
+      PaymentCash(x) -> {
+        self.field(10, 1, "cash")
+        self.i64(x)
+      }
+      PaymentCard(x) -> {
+        self.field(11, 2, "card")
+        self.string(x)
+      }
+      PaymentSwap(x) -> {
+        self.field(12, 3, "swap")
+        self.write_shop_thrift_line(x)
+      }
+      PaymentUnlisted(id) -> self.refuse("Payment: this program doesn't know its field {id}")
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_order(self, v: Order) {
+    let was = self.open()
+    self.field(16, 1, "id")
+    self.uuid(v.id)
+    self.field(11, 2, "city")
+    self.string(v.city)
+    self.field(15, 3, "lines")
+    self.list(12, v.lines.len())
+    for x1 in v.lines {
+      self.write_shop_thrift_line(x1)
+    }
+    self.field(8, 4, "status")
+    self.i32(v.status.number())
+    match v.total {
+      some(x) -> {
+        self.field(12, 5, "total")
+        self.write_shared_thrift_money(x)
+      }
+      none -> {}
+    }
+    match v.payment {
+      some(x) -> {
+        self.field(12, 6, "payment")
+        self.write_shop_thrift_payment(x)
+      }
+      none -> {}
+    }
+    self.bool_field(7, "paid", v.paid)
+    match v.gift {
+      some(x) -> {
+        self.bool_field(8, "gift", x)
+      }
+      none -> {}
+    }
+    self.field(4, 9, "weight")
+    self.double(v.weight)
+    self.field(11, 10, "photo")
+    self.binary(v.photo)
+    self.field(14, 11, "tags")
+    self.list(11, v.tags.len())
+    var had2: Map[String, Bool] = {}
+    for x2 in v.tags {
+      let at2 = self.len()
+      self.string(x2)
+      let key2 = self.since(at2)
+      self.only_once(had2.has(key2))
+      had2[key2] = true
+    }
+    self.field(13, 12, "stock")
+    self.map(11, 8, v.stock.len())
+    for k3, x3 in v.stock {
+      self.string(k3)
+      self.i32(x3)
+    }
+    self.field(3, 13, "tiny")
+    self.i8(v.tiny)
+    self.field(6, 14, "small")
+    self.i16(v.small)
+    match v.note {
+      some(x) -> {
+        self.field(11, 15, "note")
+        self.string(x)
+      }
+      none -> {}
+    }
+    self.field(13, 16, "history")
+    self.map(8, 15, v.history.len())
+    for k4, x4 in v.history {
+      self.i32(k4)
+      self.list(11, x4.len())
+      for x5 in x4 {
+        self.string(x5)
+      }
+    }
+    self.field(13, 17, "change")
+    self.map(12, 8, v.change.len())
+    var had6: Map[String, Bool] = {}
+    for x6 in v.change {
+      let at6 = self.len()
+      self.write_shared_thrift_money(x6.key)
+      let key6 = self.since(at6)
+      self.only_once(had6.has(key6))
+      had6[key6] = true
+      self.i32(x6.value)
+    }
+    self.field(10, 100, "number")
+    self.i64(v.number)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_everything(self, v: Everything) {
+    let was = self.open()
+    self.field(8, -1, "below")
+    self.i32(v.below)
+    self.field(15, 1, "flags")
+    self.list(15, v.flags.len())
+    for x1 in v.flags {
+      self.list(2, x1.len())
+      for x2 in x1 {
+        self.bool(x2)
+      }
+    }
+    self.field(13, 2, "deep")
+    self.map(8, 13, v.deep.len())
+    for k3, x3 in v.deep {
+      self.i32(k3)
+      self.map(10, 14, x3.len())
+      for k4, x4 in x3 {
+        self.i64(k4)
+        self.list(16, x4.len())
+        var had5: Map[String, Bool] = {}
+        for x5 in x4 {
+          let at5 = self.len()
+          self.uuid(x5)
+          let key5 = self.since(at5)
+          self.only_once(had5.has(key5))
+          had5[key5] = true
+        }
+      }
+    }
+    self.field(14, 3, "sets")
+    self.list(15, v.sets.len())
+    var had6: Map[String, Bool] = {}
+    for x6 in v.sets {
+      let at6 = self.len()
+      self.list(6, x6.len())
+      for x7 in x6 {
+        self.i16(x7)
+      }
+      let key6 = self.since(at6)
+      self.only_once(had6.has(key6))
+      had6[key6] = true
+    }
+    self.field(15, 4, "odd")
+    self.list(13, v.odd.len())
+    for x8 in v.odd {
+      self.map(2, 4, x8.len())
+      var had9: Map[String, Bool] = {}
+      for x9 in x8 {
+        let at9 = self.len()
+        self.bool(x9.key)
+        let key9 = self.since(at9)
+        self.only_once(had9.has(key9))
+        had9[key9] = true
+        self.double(x9.value)
+      }
+    }
+    self.field(13, 5, "blobs")
+    self.map(11, 11, v.blobs.len())
+    var had10: Map[String, Bool] = {}
+    for x10 in v.blobs {
+      let at10 = self.len()
+      self.binary(x10.key)
+      let key10 = self.since(at10)
+      self.only_once(had10.has(key10))
+      had10[key10] = true
+      self.binary(x10.value)
+    }
+    self.field(15, 6, "payments")
+    self.list(12, v.payments.len())
+    for x11 in v.payments {
+      self.write_shop_thrift_payment(x11)
+    }
+    self.field(14, 7, "states")
+    self.list(8, v.states.len())
+    var had12: Map[String, Bool] = {}
+    for x12 in v.states {
+      let at12 = self.len()
+      self.i32(x12.number())
+      let key12 = self.since(at12)
+      self.only_once(had12.has(key12))
+      had12[key12] = true
+    }
+    match v.inside {
+      some(x) -> {
+        self.field(12, 8, "inside")
+        self.write_shop_thrift_everything(x)
+      }
+      none -> {}
+    }
+    self.field(13, 20, "by_id")
+    self.map(16, 4, v.by_id.len())
+    for k13, x13 in v.by_id {
+      self.uuid(k13)
+      self.double(x13)
+    }
+    self.field(15, 21, "photos")
+    self.list(11, v.photos.len())
+    for x14 in v.photos {
+      self.binary(x14)
+    }
+    self.field(14, 22, "coins")
+    self.list(12, v.coins.len())
+    var had15: Map[String, Bool] = {}
+    for x15 in v.coins {
+      let at15 = self.len()
+      self.write_shared_thrift_money(x15)
+      let key15 = self.since(at15)
+      self.only_once(had15.has(key15))
+      had15[key15] = true
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_strict(self, v: Strict) {
+    let was = self.open()
+    self.field(12, 1, "line")
+    self.write_shop_thrift_line(v.line)
+    self.bool_field(2, "sure", v.sure)
+    self.field(8, 3, "size")
+    self.i32(v.size.number())
+    self.field(8, 4, "count")
+    self.i32(v.count)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_old_order(self, v: OldOrder) {
+    let was = self.open()
+    self.field(11, 1, "id")
+    self.string(v.id)
+    self.field(11, 4, "status")
+    self.string(v.status)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_not_found(self, v: NotFound_) {
+    let was = self.open()
+    self.field(11, 1, "id")
+    self.string(v.id)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_sold_out(self, v: SoldOut) {
+    let was = self.open()
+    self.field(11, 1, "item")
+    self.string(v.item)
+    self.field(8, 2, "left")
+    self.i32(v.left)
+    match v.reason {
+      some(x) -> {
+        self.field(11, 3, "reason")
+        self.string(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_get_order_args(self, v: ShopGetOrderArgs) {
+    let was = self.open()
+    self.field(16, 1, "id")
+    self.uuid(v.id)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_get_order_result(self, v: ShopGetOrderResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(12, 0, "success")
+        self.write_shop_thrift_order(x)
+      }
+      none -> {}
+    }
+    match v.failure0 {
+      some(x) -> {
+        self.field(12, 1, "failure0")
+        self.write_shop_thrift_not_found(x)
+      }
+      none -> {}
+    }
+    match v.failure1 {
+      some(x) -> {
+        self.field(12, 2, "failure1")
+        self.write_shared_thrift_closed(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_save_order_args(self, v: ShopSaveOrderArgs) {
+    let was = self.open()
+    self.field(12, 1, "order")
+    self.write_shop_thrift_order(v.order)
+    self.bool_field(2, "again", v.again)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_save_order_result(self, v: ShopSaveOrderResult) {
+    let was = self.open()
+    match v.failure0 {
+      some(x) -> {
+        self.field(12, 1, "failure0")
+        self.write_shop_thrift_sold_out(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_count_args(self, v: ShopCountArgs) {
+    let was = self.open()
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_count_result(self, v: ShopCountResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(8, 0, "success")
+        self.i32(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_visit_args(self, v: ShopVisitArgs) {
+    let was = self.open()
+    self.field(11, 1, "page")
+    self.string(v.page)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_many_args(self, v: ShopManyArgs) {
+    let was = self.open()
+    self.field(3, 1, "a")
+    self.i8(v.a)
+    self.field(6, 2, "b")
+    self.i16(v.b)
+    self.field(8, 3, "c")
+    self.i32(v.c)
+    self.field(10, 4, "d")
+    self.i64(v.d)
+    self.field(11, 5, "e")
+    self.string(v.e)
+    self.bool_field(6, "f", v.f)
+    self.field(4, 7, "g")
+    self.double(v.g)
+    self.field(8, 8, "h")
+    self.i32(v.h.number())
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_many_result(self, v: ShopManyResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(15, 0, "success")
+        self.list(8, x.len())
+        for x1 in x {
+          self.i32(x1.number())
+        }
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_type_args(self, v: ShopTypeArgs) {
+    let was = self.open()
+    self.field(11, 1, "match")
+    self.string(v.match)
+    self.field(11, 2, "w")
+    self.string(v.w)
+    self.close(was)
+  }
+
+  var fn write_shop_thrift_shop_type_result(self, v: ShopTypeResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(11, 0, "success")
+        self.string(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+}
+
+extend thrift.Reader {
+  var fn read_shop_thrift_line(self) -> Line! {
+    let was = self.open(80)
+    var f0: String = ""
+    var f1: Int = 0
+    var f2: shared_thrift.Size = shared_thrift.SizeSmall
+    var f3: List[String]? = none
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.string()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.i32()
+        }
+        104 -> {
+          seen0 = self.once(seen0, 4)
+          let n1 = self.i32()
+          f2 = shared_thrift.size_from_number(n1)
+        }
+        143 -> {
+          seen0 = self.once(seen0, 8)
+          let n2 = self.list(11)
+          var v2: List[String] = []
+          for _ in 0..n2 {
+            let x2 = self.string()
+            v2.push(x2)
+          }
+          f3 = v2
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    if seen0 & 1 == 0 {
+      return self.missing("Line", "item")
+    }
+    Line(item: f0, cents: f1, size: f2, notes: f3)
+  }
+
+  var fn read_shop_thrift_payment(self) -> Payment! {
+    let was = self.open(48)
+    var got: Payment? = none
+    var count = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        42 -> {
+          let x = self.i64()
+          got = PaymentCash(x)
+        }
+        75 -> {
+          let x = self.string()
+          got = PaymentCard(x)
+        }
+        108 -> {
+          let x = self.read_shop_thrift_line()
+          got = PaymentSwap(x)
+        }
+        _ -> {
+          self.skip(f)
+          got = PaymentUnlisted(f >> 5)
+        }
+      }
+      count += 1
+    }
+    self.close(was)
+    if count == 1 {
+      match got {
+        some(v) -> return v
+        none -> {}
+      }
+    }
+    self.wrong("Payment with {count} fields: a union has one")
+  }
+
+  var fn read_shop_thrift_order(self) -> Order! {
+    let was = self.open(304)
+    var f0: String = ""
+    var f1: String = "Montreal"
+    var f2: List[Line] = []
+    var f3: Status = StatusNew
+    var f4: shared_thrift.Money? = none
+    var f5: Payment? = none
+    var f6: Bool = false
+    var f7: Bool? = none
+    var f8: Float = 0.0
+    var f9: Bytes = "".to_bytes()
+    var f10: List[String] = []
+    var f11: Map[String, Int] = {}
+    var f12: Int = 0
+    var f13: Int = 0
+    var f14: String? = "ring the bell"
+    var f15: Map[Int, List[String]] = {}
+    var f16: List[thrift.Entry[shared_thrift.Money, Int]] = []
+    var f17: Int = 0
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        48 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.uuid()
+        }
+        75 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.string()
+        }
+        111 -> {
+          seen0 = self.once(seen0, 4)
+          let n1 = self.list(12)
+          var v1: List[Line] = []
+          for _ in 0..n1 {
+            let x1 = self.read_shop_thrift_line()
+            v1.push(x1)
+          }
+          f2 = v1
+        }
+        136 -> {
+          seen0 = self.once(seen0, 8)
+          let n2 = self.i32()
+          f3 = status_from_number(n2)
+        }
+        172 -> {
+          seen0 = self.once(seen0, 16)
+          f4 = self.read_shared_thrift_money()
+        }
+        204 -> {
+          seen0 = self.once(seen0, 32)
+          f5 = self.read_shop_thrift_payment()
+        }
+        226 -> {
+          seen0 = self.once(seen0, 64)
+          f6 = self.bool()
+        }
+        258 -> {
+          seen0 = self.once(seen0, 128)
+          f7 = self.bool()
+        }
+        292 -> {
+          seen0 = self.once(seen0, 256)
+          f8 = self.double()
+        }
+        331 -> {
+          seen0 = self.once(seen0, 512)
+          f9 = self.binary()
+        }
+        366 -> {
+          seen0 = self.once(seen0, 1024)
+          let n3 = self.set(11)
+          var v3: List[String] = []
+          var had3: Map[String, Bool] = {}
+          for _ in 0..n3 {
+            let at3 = self.position()
+            let x3 = self.string()
+            let key3 = self.since(at3)?
+            if not had3.has(key3) {
+              had3[key3] = true
+              v3.push(x3)
+            }
+          }
+          f10 = v3
+        }
+        397 -> {
+          seen0 = self.once(seen0, 2048)
+          let n4 = self.map(11, 8)
+          var v4: Map[String, Int] = {}
+          for _ in 0..n4 {
+            let k4 = self.string()
+            let x4 = self.i32()
+            v4[k4] = x4
+          }
+          f11 = v4
+        }
+        419 -> {
+          seen0 = self.once(seen0, 4096)
+          f12 = self.i8()
+        }
+        454 -> {
+          seen0 = self.once(seen0, 8192)
+          f13 = self.i16()
+        }
+        491 -> {
+          seen0 = self.once(seen0, 16384)
+          f14 = self.string()
+        }
+        525 -> {
+          seen0 = self.once(seen0, 32768)
+          let n5 = self.map(8, 15)
+          var v5: Map[Int, List[String]] = {}
+          for _ in 0..n5 {
+            let k5 = self.i32()
+            let n6 = self.list(11)
+            var v6: List[String] = []
+            for _ in 0..n6 {
+              let x6 = self.string()
+              v6.push(x6)
+            }
+            let x5 = v6
+            v5[k5] = x5
+          }
+          f15 = v5
+        }
+        557 -> {
+          seen0 = self.once(seen0, 65536)
+          let n7 = self.map(12, 8)
+          var v7: List[thrift.Entry[shared_thrift.Money, Int]] = []
+          var had7: Map[String, Int] = {}
+          for _ in 0..n7 {
+            let at7 = self.position()
+            let k7 = self.read_shared_thrift_money()
+            let key7 = self.since(at7)?
+            let x7 = self.i32()
+            match had7[key7] {
+              some(i) -> v7[i] = thrift.Entry(k7, x7)
+              none -> {
+                had7[key7] = v7.len()
+                v7.push(thrift.Entry(k7, x7))
+              }
+            }
+          }
+          f16 = v7
+        }
+        3210 -> {
+          seen0 = self.once(seen0, 131072)
+          f17 = self.i64()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    if seen0 & 1 == 0 {
+      return self.missing("Order", "id")
+    }
+    Order(id: f0, city: f1, lines: f2, status: f3, total: f4, payment: f5, paid: f6, gift: f7, weight: f8, photo: f9, tags: f10, stock: f11, tiny: f12, small: f13, note: f14, history: f15, change: f16, number: f17)
+  }
+
+  var fn read_shop_thrift_everything(self) -> Everything! {
+    let was = self.open(208)
+    var v = Everything()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        47 -> {
+          seen0 = self.once(seen0, 1)
+          let n1 = self.list(15)
+          var v1: List[List[Bool]] = []
+          for _ in 0..n1 {
+            let n2 = self.list(2)
+            var v2: List[Bool] = []
+            for _ in 0..n2 {
+              let x2 = self.bool_item()
+              v2.push(x2)
+            }
+            let x1 = v2
+            v1.push(x1)
+          }
+          v.flags = v1
+        }
+        77 -> {
+          seen0 = self.once(seen0, 2)
+          let n3 = self.map(8, 13)
+          var v3: Map[Int, Map[Int, List[String]]] = {}
+          for _ in 0..n3 {
+            let k3 = self.i32()
+            let n4 = self.map(10, 14)
+            var v4: Map[Int, List[String]] = {}
+            for _ in 0..n4 {
+              let k4 = self.i64()
+              let n5 = self.set(16)
+              var v5: List[String] = []
+              var had5: Map[String, Bool] = {}
+              for _ in 0..n5 {
+                let at5 = self.position()
+                let x5 = self.uuid()
+                let key5 = self.since(at5)?
+                if not had5.has(key5) {
+                  had5[key5] = true
+                  v5.push(x5)
+                }
+              }
+              let x4 = v5
+              v4[k4] = x4
+            }
+            let x3 = v4
+            v3[k3] = x3
+          }
+          v.deep = v3
+        }
+        110 -> {
+          seen0 = self.once(seen0, 4)
+          let n6 = self.set(15)
+          var v6: List[List[Int]] = []
+          var had6: Map[String, Bool] = {}
+          for _ in 0..n6 {
+            let at6 = self.position()
+            let n7 = self.list(6)
+            var v7: List[Int] = []
+            for _ in 0..n7 {
+              let x7 = self.i16()
+              v7.push(x7)
+            }
+            let x6 = v7
+            let key6 = self.since(at6)?
+            if not had6.has(key6) {
+              had6[key6] = true
+              v6.push(x6)
+            }
+          }
+          v.sets = v6
+        }
+        143 -> {
+          seen0 = self.once(seen0, 8)
+          let n8 = self.list(13)
+          var v8: List[List[thrift.Entry[Bool, Float]]] = []
+          for _ in 0..n8 {
+            let n9 = self.map(2, 4)
+            var v9: List[thrift.Entry[Bool, Float]] = []
+            var had9: Map[String, Int] = {}
+            for _ in 0..n9 {
+              let at9 = self.position()
+              let k9 = self.bool_item()
+              let key9 = self.since(at9)?
+              let x9 = self.double()
+              match had9[key9] {
+                some(i) -> v9[i] = thrift.Entry(k9, x9)
+                none -> {
+                  had9[key9] = v9.len()
+                  v9.push(thrift.Entry(k9, x9))
+                }
+              }
+            }
+            let x8 = v9
+            v8.push(x8)
+          }
+          v.odd = v8
+        }
+        173 -> {
+          seen0 = self.once(seen0, 16)
+          let n10 = self.map(11, 11)
+          var v10: List[thrift.Entry[Bytes, Bytes]] = []
+          var had10: Map[String, Int] = {}
+          for _ in 0..n10 {
+            let at10 = self.position()
+            let k10 = self.binary()
+            let key10 = self.since(at10)?
+            let x10 = self.binary()
+            match had10[key10] {
+              some(i) -> v10[i] = thrift.Entry(k10, x10)
+              none -> {
+                had10[key10] = v10.len()
+                v10.push(thrift.Entry(k10, x10))
+              }
+            }
+          }
+          v.blobs = v10
+        }
+        207 -> {
+          seen0 = self.once(seen0, 32)
+          let n11 = self.list(12)
+          var v11: List[Payment] = []
+          for _ in 0..n11 {
+            let x11 = self.read_shop_thrift_payment()
+            v11.push(x11)
+          }
+          v.payments = v11
+        }
+        238 -> {
+          seen0 = self.once(seen0, 64)
+          let n12 = self.set(8)
+          var v12: List[Status] = []
+          var had12: Map[String, Bool] = {}
+          for _ in 0..n12 {
+            let at12 = self.position()
+            let n13 = self.i32()
+            let x12 = status_from_number(n13)
+            let key12 = self.since(at12)?
+            if not had12.has(key12) {
+              had12[key12] = true
+              v12.push(x12)
+            }
+          }
+          v.states = v12
+        }
+        268 -> {
+          seen0 = self.once(seen0, 128)
+          v.inside = self.read_shop_thrift_everything()
+        }
+        -24 -> {
+          seen0 = self.once(seen0, 256)
+          v.below = self.i32()
+        }
+        653 -> {
+          seen0 = self.once(seen0, 512)
+          let n14 = self.map(16, 4)
+          var v14: Map[String, Float] = {}
+          for _ in 0..n14 {
+            let k14 = self.uuid()
+            let x14 = self.double()
+            v14[k14] = x14
+          }
+          v.by_id = v14
+        }
+        687 -> {
+          seen0 = self.once(seen0, 1024)
+          let n15 = self.list(11)
+          var v15: List[Bytes] = []
+          for _ in 0..n15 {
+            let x15 = self.binary()
+            v15.push(x15)
+          }
+          v.photos = v15
+        }
+        718 -> {
+          seen0 = self.once(seen0, 2048)
+          let n16 = self.set(12)
+          var v16: List[shared_thrift.Money] = []
+          var had16: Map[String, Bool] = {}
+          for _ in 0..n16 {
+            let at16 = self.position()
+            let x16 = self.read_shared_thrift_money()
+            let key16 = self.since(at16)?
+            if not had16.has(key16) {
+              had16[key16] = true
+              v16.push(x16)
+            }
+          }
+          v.coins = v16
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_strict(self) -> Strict! {
+    let was = self.open(80)
+    var f0: Line? = none
+    var f1: Bool = false
+    var f2: shared_thrift.Size? = none
+    var f3: Int = 3
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        44 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.read_shop_thrift_line()
+        }
+        66 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.bool()
+        }
+        104 -> {
+          seen0 = self.once(seen0, 4)
+          let n1 = self.i32()
+          f2 = shared_thrift.size_from_number(n1)
+        }
+        136 -> {
+          seen0 = self.once(seen0, 8)
+          f3 = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    let r0 = match f0 {
+      some(x) -> x
+      none -> return self.missing("Strict", "line")
+    }
+    if seen0 & 2 == 0 {
+      return self.missing("Strict", "sure")
+    }
+    let r2 = match f2 {
+      some(x) -> x
+      none -> return self.missing("Strict", "size")
+    }
+    if seen0 & 8 == 0 {
+      return self.missing("Strict", "count")
+    }
+    Strict(line: r0, sure: f1, size: r2, count: f3)
+  }
+
+  var fn read_shop_thrift_old_order(self) -> OldOrder! {
+    let was = self.open(48)
+    var v = OldOrder()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.id = self.string()
+        }
+        139 -> {
+          seen0 = self.once(seen0, 2)
+          v.status = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_not_found(self) -> NotFound_! {
+    let was = self.open(32)
+    var v = NotFound_()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.id = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_sold_out(self) -> SoldOut! {
+    let was = self.open(64)
+    var v = SoldOut()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.item = self.string()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          v.left = self.i32()
+        }
+        107 -> {
+          seen0 = self.once(seen0, 4)
+          v.reason = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_get_order_args(self) -> ShopGetOrderArgs! {
+    let was = self.open(32)
+    var v = ShopGetOrderArgs()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        48 -> {
+          seen0 = self.once(seen0, 1)
+          v.id = self.uuid()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_get_order_result(self) -> ShopGetOrderResult! {
+    let was = self.open(64)
+    var v = ShopGetOrderResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        12 -> {
+          seen0 = self.once(seen0, 1)
+          v.success = self.read_shop_thrift_order()
+        }
+        44 -> {
+          seen0 = self.once(seen0, 2)
+          v.failure0 = self.read_shop_thrift_not_found()
+        }
+        76 -> {
+          seen0 = self.once(seen0, 4)
+          v.failure1 = self.read_shared_thrift_closed()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_save_order_args(self) -> ShopSaveOrderArgs! {
+    let was = self.open(48)
+    var f0: Order? = none
+    var f1: Bool = true
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        44 -> {
+          seen0 = self.once(seen0, 1)
+          f0 = self.read_shop_thrift_order()
+        }
+        66 -> {
+          seen0 = self.once(seen0, 2)
+          f1 = self.bool()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    let r0 = match f0 {
+      some(x) -> x
+      none -> return self.missing("Shop saveOrder Args", "order")
+    }
+    ShopSaveOrderArgs(order: r0, again: f1)
+  }
+
+  var fn read_shop_thrift_shop_save_order_result(self) -> ShopSaveOrderResult! {
+    let was = self.open(32)
+    var v = ShopSaveOrderResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        44 -> {
+          seen0 = self.once(seen0, 1)
+          v.failure0 = self.read_shop_thrift_sold_out()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_count_args(self) -> ShopCountArgs! {
+    let was = self.open(16)
+    var v = ShopCountArgs()
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_count_result(self) -> ShopCountResult! {
+    let was = self.open(32)
+    var v = ShopCountResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        8 -> {
+          seen0 = self.once(seen0, 1)
+          v.success = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_visit_args(self) -> ShopVisitArgs! {
+    let was = self.open(32)
+    var v = ShopVisitArgs()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.page = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_many_args(self) -> ShopManyArgs! {
+    let was = self.open(144)
+    var v = ShopManyArgs()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        35 -> {
+          seen0 = self.once(seen0, 1)
+          v.a = self.i8()
+        }
+        70 -> {
+          seen0 = self.once(seen0, 2)
+          v.b = self.i16()
+        }
+        104 -> {
+          seen0 = self.once(seen0, 4)
+          v.c = self.i32()
+        }
+        138 -> {
+          seen0 = self.once(seen0, 8)
+          v.d = self.i64()
+        }
+        171 -> {
+          seen0 = self.once(seen0, 16)
+          v.e = self.string()
+        }
+        194 -> {
+          seen0 = self.once(seen0, 32)
+          v.f = self.bool()
+        }
+        228 -> {
+          seen0 = self.once(seen0, 64)
+          v.g = self.double()
+        }
+        264 -> {
+          seen0 = self.once(seen0, 128)
+          let n1 = self.i32()
+          v.h = status_from_number(n1)
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_many_result(self) -> ShopManyResult! {
+    let was = self.open(32)
+    var v = ShopManyResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        15 -> {
+          seen0 = self.once(seen0, 1)
+          let n1 = self.list(8)
+          var v1: List[Status] = []
+          for _ in 0..n1 {
+            let n2 = self.i32()
+            let x1 = status_from_number(n2)
+            v1.push(x1)
+          }
+          v.success = v1
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_type_args(self) -> ShopTypeArgs! {
+    let was = self.open(48)
+    var v = ShopTypeArgs()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.match = self.string()
+        }
+        75 -> {
+          seen0 = self.once(seen0, 2)
+          v.w = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shop_thrift_shop_type_result(self) -> ShopTypeResult! {
+    let was = self.open(32)
+    var v = ShopTypeResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        11 -> {
+          seen0 = self.once(seen0, 1)
+          v.success = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+}

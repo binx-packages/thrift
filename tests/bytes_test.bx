@@ -1,0 +1,33 @@
+/*
+  The same bytes as the official Go library, in every protocol, and the
+  same values back.
+*/
+
+import shop_thrift
+import thrift
+import values
+
+let PROTOCOLS = [thrift.Binary, thrift.Compact, thrift.Json]
+
+fn test_an_order_has_the_official_bytes() -> ! {
+  for p in PROTOCOLS {
+    let wanted = values.golden("order", p.text())
+    let o = values.order()
+    assert_eq(o.encode_as(p)?.hex(), wanted.hex())
+
+    // Reading gives the default of a field that didn't come.
+    var same = o
+    same.note = "ring the bell"
+    assert_eq(shop_thrift.decode_order_as(wanted, p)?, same)
+  }
+}
+
+fn test_every_nesting_has_the_official_bytes() -> ! {
+  for p in PROTOCOLS {
+    let blobs = p != thrift.Json
+    let wanted = values.golden("everything", p.text())
+    let e = values.everything(blobs)
+    assert_eq(e.encode_as(p)?.hex(), wanted.hex())
+    assert_eq(shop_thrift.decode_everything_as(wanted, p)?, e)
+  }
+}

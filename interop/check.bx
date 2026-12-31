@@ -1,0 +1,33 @@
+/*
+  This package beside the official Go library: interop/run.sh starts both
+  sides, each as the server of the other.
+
+    binx run interop/check.bx serve 26700
+    binx run interop/check.bx call 26700 compact framed [many]
+*/
+
+import os
+import shared
+import tests.{calls, handlers, shop_thrift}
+import thrift
+
+fn main() -> ! {
+  let args = os.args()
+  let port = args[1].to_int() ?? 0
+  if args[0] == "serve" {
+    let running = thrift.server().service(shop_thrift.shop_service(handlers.handlers(shared.number(0)))).start(port)
+    print("ready")
+    running.wait()
+    return
+  }
+
+  let zlib = args[3] == "header zlib"
+  let transport = thrift.Transport.from(zlib ? "header" : args[3])
+  var d = thrift.dial("127.0.0.1:{port}").protocol(thrift.Protocol.from(args[2])?).transport(transport)
+  if zlib {
+    d = d.zlib()
+  }
+  let c = d.connect()
+  calls.all(if args.len() > 4 { c.of("Shop") } else { c }, transport == thrift.Headers)
+  print("ok")
+}

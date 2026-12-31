@@ -1,0 +1,331 @@
+// Made from shared.thrift by thrift.generate. Change that file and make this one
+// again; changes here would be lost.
+//
+// What the shop and the kitchen both use.
+
+import thrift
+
+enum Size {
+  SizeSmall
+  SizeLarge
+  // A number that this program doesn't know.
+  SizeUnlisted(number: Int)
+
+  fn number(self) -> Int {
+    match self {
+      SizeSmall -> 1
+      SizeLarge -> 2
+      SizeUnlisted(n) -> n
+    }
+  }
+
+  // As the .thrift file calls it.
+  fn name(self) -> String {
+    match self {
+      SizeSmall -> "SMALL"
+      SizeLarge -> "LARGE"
+      SizeUnlisted(n) -> "{n}"
+    }
+  }
+}
+
+fn size_from_number(n: Int) -> Size {
+  match n {
+    1 -> SizeSmall
+    2 -> SizeLarge
+    _ -> SizeUnlisted(n)
+  }
+}
+
+fn size_from_name(name: String) -> Size? {
+  match name {
+    "SMALL" -> SizeSmall
+    "LARGE" -> SizeLarge
+    _ -> none
+  }
+}
+
+type Money {
+  amount: Int = 0
+  currency: String = "CAD"
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shared_thrift_money(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+}
+
+fn decode_money(data: Bytes) -> Money! {
+  read_money(thrift.reader(data, "binary")?)
+}
+
+fn decode_money_as(data: Bytes, protocol: thrift.Protocol) -> Money! {
+  read_money(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_money(from: thrift.Reader) -> Money! {
+  var r = from
+  let v = r.read_shared_thrift_money()
+  r.finish()
+  v
+}
+
+type Closed_ {
+  message: String = ""
+  opens_at: Int = 0
+
+  // Its bytes in the binary protocol.
+  fn encode(self) -> Bytes! {
+    self.encode_as("binary")
+  }
+
+  fn encode_as(self, protocol: thrift.Protocol) -> Bytes! {
+    var w = thrift.writer(protocol)
+    w.write_shared_thrift_closed(self)
+    w.done()
+  }
+
+  // JSON with the fields' names, for people and other programs.
+  fn json(self) -> String! {
+    self.encode_as("simple json")?.to_string_lossy()
+  }
+
+  // As a failure, to return from a function.
+  fn failure(self) -> Error {
+    var w = thrift.writer("binary")
+    w.write_shared_thrift_closed(self)
+    thrift.exception("Unavailable", self.message, "shared_thrift.Closed", w)
+  }
+}
+
+fn decode_closed(data: Bytes) -> Closed_! {
+  read_closed(thrift.reader(data, "binary")?)
+}
+
+fn decode_closed_as(data: Bytes, protocol: thrift.Protocol) -> Closed_! {
+  read_closed(thrift.reader(data, protocol)?)
+}
+
+// From a reader with limits of your own: thrift.reader_with(...).
+fn read_closed(from: thrift.Reader) -> Closed_! {
+  var r = from
+  let v = r.read_shared_thrift_closed()
+  r.finish()
+  v
+}
+
+// The Closed in a failure, when that's what it is.
+fn closed_of(e: Error) -> Closed_? {
+  match thrift.exception_in(e, "shared_thrift.Closed") {
+    some(data) -> (decode_closed(data) catch _ { none })
+    none -> none
+  }
+}
+
+// ================================================================ Health
+
+type HealthClient {
+  client: thrift.Client
+
+  fn ping(self, word: String) -> String! {
+    ask_health_ping(self.client, word)
+  }
+}
+
+fn health_client(client: thrift.Client) -> HealthClient {
+  HealthClient(client)
+}
+
+// The functions that answer Health's calls.
+type HealthServer {
+  ping: fn(thrift.Call, String) -> String!
+}
+
+fn health_service(s: HealthServer) -> thrift.Service {
+  thrift.Service("Health", [
+    thrift.Method("ping", false, fn(c, r, w) => answer_health_ping(c, r, w, s.ping)),
+  ])
+}
+
+fn ask_health_ping(to: thrift.Client, word: String) -> String! {
+  var w = to.begin("ping", false)
+  w.write_shared_thrift_health_ping_args(HealthPingArgs(word))
+  var r = to.ask("ping", w)
+  let got = r.read_shared_thrift_health_ping_result()
+  r.finish()
+  match got.success {
+    some(x) -> return x
+    none -> {}
+  }
+  thrift.no_answer("ping")
+}
+
+fn answer_health_ping(
+  c: thrift.Call,
+  from: thrift.Reader,
+  to: thrift.Writer,
+  run: fn(thrift.Call, String) -> String!,
+) -> thrift.Writer! {
+  var r = from
+  let args = r.read_shared_thrift_health_ping_args() catch e {
+    return thrift.bad_call(e)
+  }
+  r.finish() catch e {
+    return thrift.bad_call(e)
+  }
+  var answer = HealthPingResult()
+  match run(c, args.word) {
+    ok(x) -> answer.success = x
+    err(e) -> return e
+  }
+  var w = to
+  w.write_shared_thrift_health_ping_result(answer)
+  w
+}
+
+private type HealthPingArgs {
+  word: String = ""
+}
+
+private type HealthPingResult {
+  success: String? = none
+}
+
+// ================================================================ on the wire
+
+extend thrift.Writer {
+  var fn write_shared_thrift_money(self, v: Money) {
+    let was = self.open()
+    self.field(10, 1, "amount")
+    self.i64(v.amount)
+    self.field(11, 2, "currency")
+    self.string(v.currency)
+    self.close(was)
+  }
+
+  var fn write_shared_thrift_closed(self, v: Closed_) {
+    let was = self.open()
+    self.field(11, 1, "message")
+    self.string(v.message)
+    self.field(8, 2, "opens_at")
+    self.i32(v.opens_at)
+    self.close(was)
+  }
+
+  var fn write_shared_thrift_health_ping_args(self, v: HealthPingArgs) {
+    let was = self.open()
+    self.field(11, 1, "word")
+    self.string(v.word)
+    self.close(was)
+  }
+
+  var fn write_shared_thrift_health_ping_result(self, v: HealthPingResult) {
+    let was = self.open()
+    match v.success {
+      some(x) -> {
+        self.field(11, 0, "success")
+        self.string(x)
+      }
+      none -> {}
+    }
+    self.close(was)
+  }
+}
+
+extend thrift.Reader {
+  var fn read_shared_thrift_money(self) -> Money! {
+    let was = self.open(48)
+    var v = Money()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        42 -> {
+          seen0 = self.once(seen0, 1)
+          v.amount = self.i64()
+        }
+        75 -> {
+          seen0 = self.once(seen0, 2)
+          v.currency = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shared_thrift_closed(self) -> Closed_! {
+    let was = self.open(48)
+    var v = Closed_()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.message = self.string()
+        }
+        72 -> {
+          seen0 = self.once(seen0, 2)
+          v.opens_at = self.i32()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shared_thrift_health_ping_args(self) -> HealthPingArgs! {
+    let was = self.open(32)
+    var v = HealthPingArgs()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        43 -> {
+          seen0 = self.once(seen0, 1)
+          v.word = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+
+  var fn read_shared_thrift_health_ping_result(self) -> HealthPingResult! {
+    let was = self.open(32)
+    var v = HealthPingResult()
+    var seen0 = 0
+    while true {
+      let f = self.field()
+      match f {
+        0 -> break
+        11 -> {
+          seen0 = self.once(seen0, 1)
+          v.success = self.string()
+        }
+        _ -> self.skip(f)
+      }
+    }
+    self.close(was)
+    v
+  }
+}

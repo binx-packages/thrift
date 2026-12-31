@@ -1,0 +1,66 @@
+/*
+  Every kind of call to the shop: for our server and for the official one.
+*/
+
+import shared_thrift
+import shop_thrift
+import thrift
+import values
+
+// `city`: whether the transport takes headers there.
+fn all(base: thrift.Client, city: Bool) -> ! {
+  let client = shop_thrift.shop_client(base)
+  assert_eq(client.ping("héllo")?, "héllo")
+
+  // Everything there and back.
+  var wanted = values.order()
+  wanted.note = "ring the bell"
+  assert_eq(client.get_order(values.ORDER_ID)?, wanted)
+  if city {
+    let from = shop_thrift.shop_client(base.with_header("city", "Laval"))
+    assert_eq(from.get_order(values.ORDER_ID)?.city, "Laval")
+  }
+
+  // The exceptions of the .thrift file, with their kinds and their fields.
+  match client.get_order("00000000-0000-0000-0000-000000000000") {
+    ok(_) -> assert(false, "NotFound was expected")
+    err(e) -> assert_eq(shop_thrift.not_found_of(e), shop_thrift.NotFound_("nothing"))
+  }
+  match client.get_order("10000000-0000-0000-0000-000000000000") {
+    ok(_) -> assert(false, "Closed was expected")
+    err(e) -> {
+      assert_eq(values.kind(e), "Unavailable")
+      assert_eq(shared_thrift.closed_of(e), shared_thrift.Closed_("it's night", 7))
+    }
+  }
+  match client.save_order(values.order(), false) {
+    ok -> assert(false, "SoldOut was expected")
+    err(e) -> {
+      assert_eq(values.kind(e), "Conflict")
+      assert_eq((shop_thrift.sold_out_of(e) ?? shop_thrift.SoldOut()).left, 2)
+    }
+  }
+
+  // Any other failure says little.
+  match client.get_order("20000000-0000-0000-0000-000000000000") {
+    ok(_) -> assert(false, "a failure was expected")
+    err(e) -> assert_eq(thrift.problem_of(e), thrift.Internal)
+  }
+
+  client.save_order(values.order(), true)
+  client.visit("/")
+  client.visit("/menu")
+  var visits = 0
+  // A oneway call may still be on its way in another connection.
+  for _ in 0..100 {
+    visits = client.count()
+    if visits == 2 {
+      break
+    }
+  }
+  assert_eq(visits, 2)
+
+  let args = shop_thrift.ShopManyArgs(-1, -2, -3, -4, "five", true, 6.5, shop_thrift.StatusLate)
+  assert_eq(client.many(args)?, [shop_thrift.StatusLate, shop_thrift.StatusUnlisted(99)])
+  assert_eq(client.type("a", "b")?, "ab")
+}

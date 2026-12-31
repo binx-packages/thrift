@@ -1,0 +1,48 @@
+/*
+  A shop that answers as interop/go/main.go's does.
+*/
+
+import shared
+import shared_thrift
+import shop_thrift.{Order, ShopManyArgs, ShopServer, Status}
+import thrift
+import values
+
+fn handlers(visits: shared.Number) -> ShopServer {
+  ShopServer(
+    get_order: get_order,
+    save_order: fn(_c, o: Order, again: Bool) -> ! {
+      if not again {
+        return shop_thrift.SoldOut(o.city, 2, "sorry").failure()
+      }
+    },
+    count: fn(_c) -> Int! { visits.get() },
+    visit: fn(_c, _page) -> ! { visits.add(1) },
+    many: many,
+    type: fn(_c, match_, w) -> String! { "{match_}{w}" },
+    ping: fn(_c, word) -> String! { word },
+  )
+}
+
+private fn get_order(c: thrift.Call, id: String) -> Order! {
+  match id.slice(0, 1) {
+    "0" -> return shop_thrift.NotFound_("nothing").failure()
+    "1" -> return shared_thrift.Closed_("it's night", 7).failure()
+    "2" -> return error("the oven is broken")
+    _ -> {}
+  }
+  var o = values.order()
+  if c.header("city") != "" {
+    o.city = c.header("city")
+    c.set_header("oven", "hot")
+  }
+  o
+}
+
+private fn many(_c: thrift.Call, a: ShopManyArgs) -> List[Status]! {
+  if a.a == -1 and a.b == -2 and a.c == -3 and a.d == -4 and a.e == "five" and a.f and a.g == 6.5 {
+    [a.h, shop_thrift.StatusUnlisted(99)]
+  } else {
+    []
+  }
+}
