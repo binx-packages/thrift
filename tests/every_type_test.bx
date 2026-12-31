@@ -1,0 +1,668 @@
+/*
+  Every type that this package makes for the .thrift files in tests/data:
+  there and back in each protocol, and attacked (attack.bx).
+*/
+
+import attack.{attack}
+import odd_things
+import rules_thrift
+import shared_thrift
+import shop_thrift
+import thrift
+import values
+
+// ================================================================ enums
+
+fn test_enums() {
+  for e in [odd_things.ChoiceNone, odd_things.ChoiceTwo, odd_things.ChoiceFour, odd_things.ChoiceUnlisted(9)] {
+    assert_eq(odd_things.choice_from_number(e.number()), e)
+  }
+  for e in [odd_things.ChoiceNone, odd_things.ChoiceTwo, odd_things.ChoiceFour, odd_things.ChoiceQuatre] {
+    assert_eq(odd_things.choice_from_name(e.name()), e)
+  }
+  assert_eq(odd_things.choice_from_name("x"), none)
+  assert_eq(odd_things.ChoiceUnlisted(9).name(), "9")
+  for e in [odd_things.LaterSoon, odd_things.LaterUnlisted(0)] {
+    assert_eq(odd_things.later_from_number(e.number()), e)
+  }
+  assert_eq(odd_things.later_from_name(odd_things.LaterSoon.name()), odd_things.LaterSoon)
+  assert_eq(odd_things.later_from_name(odd_things.LaterUnlisted(3).name()), none)
+  for e in [shared_thrift.SizeSmall, shared_thrift.SizeLarge] {
+    assert_eq(shared_thrift.size_from_number(e.number()), e)
+    assert_eq(shared_thrift.size_from_name(e.name()), e)
+  }
+  assert_eq(shared_thrift.size_from_number(5).number(), 5)
+  assert_eq(shared_thrift.size_from_name(shared_thrift.SizeUnlisted(5).name()), none)
+  for e in [shop_thrift.StatusNew, shop_thrift.StatusPaid, shop_thrift.StatusReady, shop_thrift.StatusLate] {
+    assert_eq(shop_thrift.status_from_number(e.number()), e)
+    assert_eq(shop_thrift.status_from_name(e.name()), e)
+  }
+  assert_eq(shop_thrift.StatusUnlisted(5).name(), "5")
+  for e in [rules_thrift.LevelLow, rules_thrift.LevelHigh] {
+    assert_eq(rules_thrift.level_from_number(e.number()), e)
+    assert_eq(rules_thrift.level_from_name(e.name()), e)
+  }
+  assert_eq(rules_thrift.level_from_name(rules_thrift.LevelUnlisted(7).name()), none)
+}
+
+// ================================================================ structs
+
+fn test_odd_old() -> ! {
+  let v = odd_things.Old("a")
+  assert_eq(odd_things.decode_old(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_old_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"id":"a"}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_old(b)
+  })
+}
+
+fn test_odd_keys() -> ! {
+  let v = odd_things.Keys([thrift.Entry(odd_things.Old("a"), 1)], [thrift.Entry([1, 2], 3)], [thrift.Entry({4: 5}, 6)])
+  assert_eq(odd_things.decode_keys(v.encode()?)?, v)
+  assert_eq(odd_things.decode_keys_as(v.encode_as("compact")?, "compact")?, v)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_keys(b)
+  })
+}
+
+fn test_odd_many() -> ! {
+  let v = odd_things.Many(
+    f1: 1,
+    f2: 2,
+    f3: 3,
+    f4: 4,
+    f5: 5,
+    f6: 6,
+    f7: 7,
+    f8: 8,
+    f9: 9,
+    f10: 10,
+    f11: 11,
+    f12: 12,
+    f13: 13,
+    f14: 14,
+    f15: 15,
+    f16: 16,
+    f17: 17,
+    f18: 18,
+    f19: 19,
+    f20: 20,
+    f21: 21,
+    f22: 22,
+    f23: 23,
+    f24: 24,
+    f25: 25,
+    f26: 26,
+    f27: 27,
+    f28: 28,
+    f29: 29,
+    f30: 30,
+    f31: 31,
+    f32: 32,
+    f33: 33,
+    f34: 34,
+    f35: 35,
+    f36: 36,
+    f37: 37,
+    f38: 38,
+    f39: 39,
+    f40: 40,
+    f41: 41,
+    f42: 42,
+    f43: 43,
+    f44: 44,
+    f45: 45,
+    f46: 46,
+    f47: 47,
+    f48: 48,
+    f49: 49,
+    f50: 50,
+    f51: 51,
+    f52: 52,
+    f53: 53,
+    f54: 54,
+    f55: 55,
+    f56: 56,
+    f57: 57,
+    f58: 58,
+    f59: 59,
+    f60: 60,
+    f61: 61,
+    f62: 62,
+    f63: 63,
+    f64: 64,
+    f65: 65,
+    f66: 66,
+    f67: 67,
+    f68: 68,
+    f69: 69,
+    f70: 70,
+    last: "z",
+  )
+  assert_eq(odd_things.decode_many(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_many_as(v.encode_as(p)?, p)?, v)
+  }
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_many(b)
+  })
+}
+
+fn test_odd_photo() -> ! {
+  let v = odd_things.Photo(data: "x".to_bytes(), size: odd_things.Size(1, 2), shape: odd_things.Size(3), choices: [odd_things.ChoiceNone], later: odd_things.LaterSoon)
+  assert_eq(odd_things.decode_photo(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_photo_as(v.encode_as(p)?, p)?, v)
+  }
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_photo(b)
+  })
+}
+
+fn test_odd_size() -> ! {
+  let v = odd_things.Size(1, 2)
+  assert_eq(odd_things.decode_size(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_size_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"wide":1,"high":2}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_size(b)
+  })
+}
+
+fn test_odd_error() -> ! {
+  let v = odd_things.Error_(encode_: "a", json_: "b", failure_: "c", foo_bar: "d", foo_bar_: "e", if: "f", hidden: "g", http_status: 404)
+  assert_eq(odd_things.decode_error(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_error_as(v.encode_as(p)?, p)?, v)
+  }
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_error(b)
+  })
+}
+
+fn test_odd_match() -> ! {
+  let v = odd_things.MatchMany([odd_things.MatchError(odd_things.Error_()), odd_things.MatchTree(odd_things.Tree(leaf: 1)), odd_things.MatchMany([])])
+  assert_eq(odd_things.decode_match(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_match_as(v.encode_as(p)?, p)?, v)
+  }
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_match(b)
+  })
+}
+
+fn test_odd_tree() -> ! {
+  let v = odd_things.Tree(left: odd_things.Tree(leaf: 1), right: odd_things.Tree(), leaf: 2)
+  assert_eq(odd_things.decode_tree(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_tree_as(v.encode_as(p)?, p)?, v)
+  }
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_tree(b)
+  })
+}
+
+fn test_odd_failed() -> ! {
+  let v = odd_things.Failed_()
+  assert_eq(odd_things.decode_failed(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_failed_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_failed(b)
+  })
+}
+
+fn test_odd_unusual() -> ! {
+  let v = odd_things.Unusual(1, "why")
+  assert_eq(odd_things.decode_unusual(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(odd_things.decode_unusual_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"message":1,"why":"why"}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = odd_things.decode_unusual(b)
+  })
+}
+
+fn test_shared_money() -> ! {
+  let v = shared_thrift.Money(525)
+  assert_eq(shared_thrift.decode_money(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shared_thrift.decode_money_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"amount":525,"currency":"CAD"}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shared_thrift.decode_money(b)
+  })
+}
+
+fn test_shared_closed() -> ! {
+  let v = shared_thrift.Closed_("night", 7)
+  assert_eq(shared_thrift.decode_closed(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shared_thrift.decode_closed_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"message":"night","opens_at":7}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shared_thrift.decode_closed(b)
+  })
+}
+
+fn test_shop_line() -> ! {
+  let v = shop_thrift.Line("latte", 525, shared_thrift.SizeLarge, ["hot"])
+  assert_eq(shop_thrift.decode_line(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_line_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"item":"latte","cents":525,"size":2,"notes":["hot"]}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_line(b)
+  })
+}
+
+fn test_shop_payment() -> ! {
+  let v = shop_thrift.PaymentSwap(shop_thrift.Line("bagel"))
+  assert_eq(shop_thrift.decode_payment(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_payment_as(v.encode_as(p)?, p)?, v)
+  }
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_payment(b)
+  })
+}
+
+fn test_shop_order() -> ! {
+  var v = values.order()
+  v.note = "gone"
+  assert_eq(shop_thrift.decode_order(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_order_as(v.encode_as(p)?, p)?, v)
+  }
+  // Money as a key: plain JSON has no such thing.
+  v.change = []
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_order(b)
+  })
+}
+
+fn test_shop_everything() -> ! {
+  let v = values.everything(true)
+  assert_eq(shop_thrift.decode_everything(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_everything_as(v.encode_as(p)?, p)?, v)
+  }
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_everything(b)
+  })
+}
+
+fn test_shop_strict() -> ! {
+  let v = shop_thrift.Strict(shop_thrift.Line("latte"), true, shared_thrift.SizeLarge)
+  assert_eq(shop_thrift.decode_strict(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_strict_as(v.encode_as(p)?, p)?, v)
+  }
+  assert(v.json()?.starts_with("\{\""), v.json()?)
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_strict(b)
+  })
+}
+
+fn test_shop_old_order() -> ! {
+  let v = shop_thrift.OldOrder("a", "b")
+  assert_eq(shop_thrift.decode_old_order(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_old_order_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"id":"a","status":"b"}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_old_order(b)
+  })
+}
+
+fn test_shop_not_found() -> ! {
+  let v = shop_thrift.NotFound_("a")
+  assert_eq(shop_thrift.decode_not_found(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_not_found_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"id":"a"}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_not_found(b)
+  })
+}
+
+fn test_shop_sold_out() -> ! {
+  let v = shop_thrift.SoldOut("latte", 2, "sorry")
+  assert_eq(shop_thrift.decode_sold_out(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(shop_thrift.decode_sold_out_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"item":"latte","left":2,"reason":"sorry"}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = shop_thrift.decode_sold_out(b)
+  })
+}
+
+fn test_rules_checked() -> ! {
+  let v = rules_thrift.Checked(
+    tags: ["#a"],
+    stock: {"latte": 1},
+    note: "please!",
+    needed: rules_thrift.LevelHigh,
+    levels: {1: rules_thrift.LevelLow},
+    deep: [[1]],
+    odd: [thrift.Entry(rules_thrift.Level2(1), 1)],
+  )
+  assert_eq(rules_thrift.decode_checked(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(rules_thrift.decode_checked_as(v.encode_as(p)?, p)?, v)
+  }
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = rules_thrift.decode_checked(b)
+  })
+}
+
+fn test_rules_level2() -> ! {
+  let v = rules_thrift.Level2(5)
+  assert_eq(rules_thrift.decode_level2(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(rules_thrift.decode_level2_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"n":5}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = rules_thrift.decode_level2(b)
+  })
+}
+
+fn test_rules_account() -> ! {
+  let v = rules_thrift.Account("ana", "x")
+  assert_eq(rules_thrift.decode_account(v.encode()?)?, v)
+  for p in [thrift.Binary, thrift.Compact, thrift.Json] {
+    assert_eq(rules_thrift.decode_account_as(v.encode_as(p)?, p)?, v)
+  }
+  assert_eq(v.json()?, '{"user":"ana","password":"x"}')
+  attack(v.encode()?, fn(b) -> ! {
+    let _ = rules_thrift.decode_account(b)
+  })
+}
+
+// The same key twice: the last one counts, as in the official libraries.
+// This package doesn't write such a map.
+fn test_a_key_that_comes_twice() -> ! {
+  let old = odd_things.Old("a")
+  match odd_things.Keys([thrift.Entry(old, 1), thrift.Entry(old, 2)]).encode() {
+    ok(_) -> assert(false, "twice the same key")
+    err(e) -> assert(e.message.contains("the same value twice"), e.message)
+  }
+
+  let a = "0b0001 00000001 61 00"
+  let keys = """
+    0d0001 0c08 00000002 {a} 00000001 {a} 00000002
+    0d0002 0f08 00000002 08 00000001 00000001 00000003 08 00000001 00000001 00000004
+    0d0003 0d08 00000002 0808 00000001 00000004 00000005 00000006 0808 00000001 00000004 00000005 00000007
+    00
+    """
+  assert_eq(odd_things.decode_keys(values.from_hex(keys))?, odd_things.Keys([thrift.Entry(old, 2)], [thrift.Entry([1], 4)], [thrift.Entry({4: 5}, 7)]))
+
+  let cad = "0a0001 0000000000000005 0b0002 00000003 434144 00"
+  let id = "100001 550e8400e29b41d4a716446655440000"
+  let order = shop_thrift.decode_order(values.from_hex("{id} 0d0011 0c08 00000002 {cad} 00000001 {cad} 00000002 00"))
+  assert_eq(order.change, [thrift.Entry(shared_thrift.Money(5), 2)])
+
+  let one = "3ff0000000000000"
+  let odd = "0f0004 0d 00000001 0204 00000002 01 {one} 01 4000000000000000"
+  let blobs = "0d0005 0b0b 00000002 00000001 78 00000001 78 00000001 78 00000001 79"
+  let got = shop_thrift.decode_everything(values.from_hex("{odd} {blobs} 00"))
+  assert_eq(got.odd, [[thrift.Entry(true, 2.0)]])
+  assert_eq(got.blobs, [thrift.Entry("x".to_bytes(), "y".to_bytes())])
+
+  let level = "080001 00000001 00"
+  let c = rules_thrift.decode_checked(values.from_hex("08000a 00000005 0d0010 0c03 00000002 {level} 01 {level} 02 00"))
+  assert_eq(c.odd, [thrift.Entry(rules_thrift.Level2(1), 2)])
+  assert(rules_thrift.Checked(needed: rules_thrift.LevelHigh).json()?.contains("latte"), "")
+}
+
+fn test_a_union_of_a_newer_program() -> ! {
+  // Field 9 isn't known here: it can be read, and not written.
+  let m = odd_things.decode_match(values.from_hex("080009 00000001 00"))
+  assert_eq(m, odd_things.MatchUnlisted(9))
+  match m.encode() {
+    ok(_) -> assert(false, "its value is lost")
+    err(e) -> assert(e.message.contains("doesn't know its field 9"), e.message)
+  }
+}
+
+// Text in place of what the rules want.
+fn test_two_letters_at_least() -> ! {
+  let c = rules_thrift.Checked(needed: rules_thrift.LevelHigh, tags: ["#"])
+  match c.encode() {
+    ok(_) -> assert(false, "too short")
+    err(e) -> assert_eq(e.message, "thrift: Checked.tags must have a size of at least 2")
+  }
+}
+
+// ================================================================ what calls carry
+
+fn test_odd_client_args() -> ! {
+  let v = odd_things.OddClientArgs("a", odd_things.ChoiceTwo, odd_things.LaterSoon, odd_things.Error_(), 5, "w", "t")
+  var w = thrift.writer("binary")
+  w.write_odd_things_odd_client_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_odd_things_odd_client_args()?
+    r.finish()
+  })
+}
+
+fn test_odd_client_result() -> ! {
+  let v = odd_things.OddClientResult("a")
+  var w = thrift.writer("binary")
+  w.write_odd_things_odd_client_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_odd_things_odd_client_result()?
+    r.finish()
+  })
+}
+
+fn test_odd_nothing_args() -> ! {
+  let v = odd_things.OddNothingArgs()
+  var w = thrift.writer("binary")
+  w.write_odd_things_odd_nothing_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_odd_things_odd_nothing_args()?
+    r.finish()
+  })
+}
+
+fn test_odd_nothing_result() -> ! {
+  let v = odd_things.OddNothingResult(odd_things.Failed_(), odd_things.Unusual(1))
+  var w = thrift.writer("binary")
+  w.write_odd_things_odd_nothing_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_odd_things_odd_nothing_result()?
+    r.finish()
+  })
+}
+
+fn test_odd_fn_args() -> ! {
+  let v = odd_things.OddFnArgs("a")
+  var w = thrift.writer("binary")
+  w.write_odd_things_odd_fn_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_odd_things_odd_fn_args()?
+    r.finish()
+  })
+}
+
+fn test_odd_fn_result() -> ! {
+  let v = odd_things.OddFnResult({"a": [odd_things.Tree(leaf: 1)]})
+  var w = thrift.writer("binary")
+  w.write_odd_things_odd_fn_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_odd_things_odd_fn_result()?
+    r.finish()
+  })
+}
+
+fn test_health_ping_args() -> ! {
+  let v = shared_thrift.HealthPingArgs("a")
+  var w = thrift.writer("binary")
+  w.write_shared_thrift_health_ping_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shared_thrift_health_ping_args()?
+    r.finish()
+  })
+}
+
+fn test_health_ping_result() -> ! {
+  let v = shared_thrift.HealthPingResult("a")
+  var w = thrift.writer("binary")
+  w.write_shared_thrift_health_ping_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shared_thrift_health_ping_result()?
+    r.finish()
+  })
+}
+
+fn test_shop_get_order_args() -> ! {
+  let v = shop_thrift.ShopGetOrderArgs(values.ORDER_ID)
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_get_order_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_get_order_args()?
+    r.finish()
+  })
+}
+
+fn test_shop_get_order_result() -> ! {
+  let v = shop_thrift.ShopGetOrderResult(shop_thrift.Order(id: values.ORDER_ID), shop_thrift.NotFound_("a"), shared_thrift.Closed_("b"))
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_get_order_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_get_order_result()?
+    r.finish()
+  })
+}
+
+fn test_shop_save_order_args() -> ! {
+  let v = shop_thrift.ShopSaveOrderArgs(shop_thrift.Order(id: values.ORDER_ID), true)
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_save_order_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_save_order_args()?
+    r.finish()
+  })
+}
+
+fn test_shop_save_order_result() -> ! {
+  let v = shop_thrift.ShopSaveOrderResult(shop_thrift.SoldOut("a"))
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_save_order_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_save_order_result()?
+    r.finish()
+  })
+}
+
+fn test_shop_count_args() -> ! {
+  let v = shop_thrift.ShopCountArgs()
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_count_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_count_args()?
+    r.finish()
+  })
+}
+
+fn test_shop_count_result() -> ! {
+  let v = shop_thrift.ShopCountResult(5)
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_count_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_count_result()?
+    r.finish()
+  })
+}
+
+fn test_shop_visit_args() -> ! {
+  let v = shop_thrift.ShopVisitArgs("a")
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_visit_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_visit_args()?
+    r.finish()
+  })
+}
+
+fn test_shop_many_args() -> ! {
+  let v = shop_thrift.ShopManyArgs(-1, -2, -3, -4, "five", true, 6.5, shop_thrift.StatusReady)
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_many_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_many_args()?
+    r.finish()
+  })
+}
+
+fn test_shop_many_result() -> ! {
+  let v = shop_thrift.ShopManyResult([shop_thrift.StatusPaid])
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_many_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_many_result()?
+    r.finish()
+  })
+}
+
+fn test_shop_type_args() -> ! {
+  let v = shop_thrift.ShopTypeArgs("a", "b")
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_type_args(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_type_args()?
+    r.finish()
+  })
+}
+
+fn test_shop_type_result() -> ! {
+  let v = shop_thrift.ShopTypeResult("a")
+  var w = thrift.writer("binary")
+  w.write_shop_thrift_shop_type_result(v)
+  attack(w.done()?, fn(b) -> ! {
+    var r = thrift.reader(b, "binary")
+    let _ = r.read_shop_thrift_shop_type_result()?
+    r.finish()
+  })
+}

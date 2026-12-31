@@ -361,11 +361,11 @@ private fn take_all(s: Server, desk: Desk, door: Door, room: Room) -> ! {
     process.share_memory(s.most_memory)
   }
   match door.plain {
-    some(l) -> l.serve(fn(c: net.Conn) { attend(s, desk, Link(plain: c), room) }, s.doors)
+    some(l) -> l.serve(fn(c: net.Conn) { attend(s, desk, Link(links.Plain(c)), room) }, s.doors)
     none -> {}
   }
   match door.secure {
-    some(l) -> l.serve(fn(c: tls.Conn) { attend(s, desk, Link(secure: c), room) }, s.doors)
+    some(l) -> l.serve(fn(c: tls.Conn) { attend(s, desk, Link(links.Secure(c)), room) }, s.doors)
     none -> {}
   }
 }
@@ -386,17 +386,17 @@ private fn attend(s: Server, desk: Desk, first: Link, room: Room) {
   var wait = s.patience_ms
   while room.closing.get() == 0 {
     if link.waiting() == 0 {
-      allow(link, wait)
+      link.allow(wait / 1000 + 5)
       let there = link.more(wait) catch _ { false }
       if not there {
         break
       }
     }
-    if not state.swap(IDLE, BUSY) {
-      break
-    }
-    let went = one_call(s, desk, link, call_over(link, early, address)) catch e {
-      Turn(link, false)
+    // stop() may have come while it waited: then it isn't IDLE any more.
+    var went = Turn(link, false)
+    let mine = state.swap(IDLE, BUSY)
+    if mine {
+      went = one_call(s, desk, link, call_over(link, early, address)) catch _ { went }
     }
     link = went.link
     if not went.more {
@@ -415,18 +415,6 @@ private fn see_out(p: Process, guests: shared.Table[Int, Guest], key: Int) {
   guests.forget(key)
 }
 
-private fn allow(link: Link, ms: Int) {
-  let seconds = ms / 1000 + 5
-  match link.plain {
-    some(c) -> c.allow_silence(seconds)
-    none -> {}
-  }
-  match link.secure {
-    some(c) -> c.allow_silence(seconds)
-    none -> {}
-  }
-}
-
 private type Turn {
   link: Link
   more: Bool
@@ -436,11 +424,7 @@ private type Turn {
 private fn one_call(s: Server, desk: Desk, from: Link, about: Call) -> Turn! {
   var link = from
   let deadline = time.now_ms() + s.patience_ms
-  let packet = match link.call(deadline, desk.limits, desk.old) {
-    ok(some(p)) -> p
-    ok(none) -> return Turn(link, false)
-    err(e) -> return e
-  }
+  let packet = link.call(deadline, desk.limits, desk.old)
 
   var call = about
   call.transport = packet.transport

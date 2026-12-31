@@ -22,20 +22,26 @@ fn all(base: thrift.Client, city: Bool) -> ! {
   }
 
   // The exceptions of the .thrift file, with their kinds and their fields.
+  var failed = 0
   match client.get_order("00000000-0000-0000-0000-000000000000") {
-    ok(_) -> assert(false, "NotFound was expected")
-    err(e) -> assert_eq(shop_thrift.not_found_of(e), shop_thrift.NotFound_("nothing"))
+    ok(_) -> {}
+    err(e) -> {
+      failed += 1
+      assert_eq(shop_thrift.not_found_of(e), shop_thrift.NotFound_("nothing"))
+    }
   }
   match client.get_order("10000000-0000-0000-0000-000000000000") {
-    ok(_) -> assert(false, "Closed was expected")
+    ok(_) -> {}
     err(e) -> {
+      failed += 1
       assert_eq(values.kind(e), "Unavailable")
       assert_eq(shared_thrift.closed_of(e), shared_thrift.Closed_("it's night", 7))
     }
   }
   match client.save_order(values.order(), false) {
-    ok -> assert(false, "SoldOut was expected")
+    ok -> {}
     err(e) -> {
+      failed += 1
       assert_eq(values.kind(e), "Conflict")
       assert_eq((shop_thrift.sold_out_of(e) ?? shop_thrift.SoldOut()).left, 2)
     }
@@ -43,9 +49,13 @@ fn all(base: thrift.Client, city: Bool) -> ! {
 
   // Any other failure says little.
   match client.get_order("20000000-0000-0000-0000-000000000000") {
-    ok(_) -> assert(false, "a failure was expected")
-    err(e) -> assert_eq(thrift.problem_of(e), thrift.Internal)
+    ok(_) -> {}
+    err(e) -> {
+      failed += 1
+      assert_eq(thrift.problem_of(e), thrift.Internal)
+    }
   }
+  assert_eq(failed, 4)
 
   client.save_order(values.order(), true)
   client.visit("/")

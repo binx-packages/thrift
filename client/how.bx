@@ -74,11 +74,19 @@ type Place {
   path: String = ""
   url: String = ""
 
+  // For messages. A URL without its path, and without the name and the
+  // password that may stand before the host: those are nobody's business.
   fn text(self) -> String {
     if self.path != "" {
       return self.path
     }
-    self.url == "" ? "{self.host}:{self.port}" : self.url
+    if self.url == "" {
+      return "{self.host}:{self.port}"
+    }
+    let parts = self.url.split("/")
+    let host = parts[2].slice(0, parts[2].find_any(["?", "#"]) ?? parts[2].len())
+    let from = (host.find_last("@") ?? -1) + 1
+    "{parts[0]}//{host.slice(from, host.len())}"
   }
 }
 

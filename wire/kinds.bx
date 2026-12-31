@@ -3,19 +3,15 @@
   and in the compact one, and what JSON calls it.
 */
 
-// The binary protocol's numbers, which the generated code uses too.
-let STOP = 0
+// The binary protocol's numbers, those that this package names. In full:
+// 0 stop, 2 bool, 3 i8, 4 double, 6 i16, 8 i32, 10 i64, 11 string and
+// binary, 12 struct, 13 map, 14 set, 15 list, 16 uuid.
 let BOOL = 2
 let I8 = 3
-let DOUBLE = 4
 let I16 = 6
 let I32 = 8
-let I64 = 10
-let STRING = 11                            // text and binary
+let STRING = 11
 let STRUCT = 12
-let MAP = 13
-let SET = 14
-let LIST = 15
 let UUID = 16
 
 /*

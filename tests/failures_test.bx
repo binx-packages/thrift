@@ -1,0 +1,69 @@
+/*
+  Failures that travel: their kinds, their data, and what is hidden in them.
+*/
+
+import base64
+import calls.failures
+import client.clients
+import client.how
+import shop_thrift
+import thrift
+import values
+
+fn test_an_exception_of_every_kind() -> ! {
+  for kind in ["NotFound", "Invalid", "Unauthorized", "Forbidden", "Conflict", "Unavailable", "Failed"] {
+    var w = thrift.writer("binary")
+    let was = w.open()
+    w.close(was)
+    let e = thrift.exception(kind, "why", "shop.Gone", w)
+    assert_eq(values.kind(e), kind)
+    assert_eq((thrift.exception_in(e, "shop.Gone") ?? "x".to_bytes()).hex(), "00")
+    assert_eq(thrift.exception_in(e, "shop.Other"), none)
+
+    // The same kind when a secret is taken out of it.
+    let clean = clients.hidden(e, ["why?", "shop.Gone"])
+    assert_eq(values.kind(clean), kind)
+    assert_eq(clean.fields["exception"], "[hidden]")
+  }
+}
+
+fn test_an_exception_that_can_not_be_written() {
+  // A text that isn't a uuid, for one.
+  var w = thrift.writer("binary")
+  w.uuid("montreal")
+  let e = thrift.exception("NotFound", "why", "shop.Gone", w)
+  assert(e.message.contains("montreal") or e.message.contains("uuid"), e.message)
+}
+
+fn test_problems() {
+  for p in failures.PROBLEMS {
+    assert_eq(thrift.problem_of(failures.problem(p, "x")), p)
+  }
+  assert_eq(thrift.problem_of(NotFound("x")), none)
+  assert_eq(thrift.problem_of(NotFound("x", {"problem": "x"})), none)
+  assert_eq(values.kind(failures.problem(failures.BadCall, "x")), "Invalid")
+}
+
+fn test_a_text_ending_in_the_middle_of_a_letter() -> ! {
+  // Other libraries can send it: a failure's text is only shown.
+  assert_eq(shop_thrift.not_found_of(error("x")), none)
+  let e = shop_thrift.NotFound_("a").failure()
+  assert_eq(shop_thrift.not_found_of(e), shop_thrift.NotFound_("a"))
+  // Data that somebody damaged is no exception.
+  let broken = NotFound("x", {"exception": e.fields["exception"] ?? "", "data": base64.encode("ab".to_bytes())})
+  assert_eq(shop_thrift.not_found_of(broken), none)
+}
+
+fn test_an_address_in_a_message_has_no_password() -> ! {
+  let cases = {
+    "http://ana:hunter22@shop.test:80/thrift?key=k3y": "http://shop.test:80",
+    "https://shop.test": "https://shop.test",
+    "https://shop.test?key=k3y": "https://shop.test",
+    "unix:/run/shop.sock": "/run/shop.sock",
+    "tls://shop.test:9090": "shop.test:9090",
+    "[::1]:9090": "::1:9090",
+  }
+  for address, shown in cases {
+    assert_eq(how.read_address(address)?.text(), shown)
+  }
+}

@@ -115,6 +115,17 @@ fn test_an_answer_that_never_ends() -> ! {
   l.close_listener()
 }
 
+// Without frames too.
+fn test_a_server_that_closes() -> ! {
+  let l = pretend(26667, fn(_) => "close".to_bytes())
+  let c = thrift.dial("127.0.0.1:26667").transport("buffered").connect()
+  match shop_thrift.shop_client(c).ping("a") {
+    ok(_) -> assert(false, "it closed")
+    err(e) -> assert_eq(e.message, "thrift: 127.0.0.1:26667 closed the connection without an answer")
+  }
+  l.close_listener()
+}
+
 fn drip(l: net.Listener) -> ! {
   l.serve(fn(c: net.Conn) {
     c.write_bytes(values.from_hex("00f00000"))

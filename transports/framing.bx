@@ -29,12 +29,9 @@ type Packet {
 }
 
 extend Link {
-  // A whole frame, without its length. none: the connection was closed.
-  var fn frame(self, deadline: Int, limits: Limits) -> Bytes?! {
-    let begun = self.fill(4, deadline)
-    if not begun {
-      return none
-    }
+  // A whole frame, without its length.
+  var fn frame(self, deadline: Int, limits: Limits) -> Bytes! {
+    self.fill(4, deadline)
     let n = length_at(self.buffer, self.start)
     if n < 0 {
       return broken("a frame of {n} bytes: the other side doesn't send frames, or not Thrift")
@@ -48,11 +45,8 @@ extend Link {
   }
 
   // A whole message without a frame around it.
-  var fn unframed(self, protocol: Protocol, deadline: Int, limits: Limits) -> Bytes?! {
-    let begun = self.fill(1, deadline)
-    if not begun {
-      return none
-    }
+  var fn unframed(self, protocol: Protocol, deadline: Int, limits: Limits) -> Bytes! {
+    self.fill(1, deadline)
     var w = walk(protocol, limits, self.start)
     while true {
       let whole = w.look(self.buffer)
@@ -70,24 +64,16 @@ extend Link {
   }
 
   // The answer to a call: in the client's own transport and protocol.
-  var fn reply(self, transport: Transport, protocol: Protocol, deadline: Int, limits: Limits) -> Packet?! {
+  var fn reply(self, transport: Transport, protocol: Protocol, deadline: Int, limits: Limits) -> Packet! {
     if transport == Buffered {
-      return match self.unframed(protocol, deadline, limits) {
-        ok(some(b)) -> Packet(b, transport, protocol)
-        ok(none) -> none
-        err(e) -> return e
-      }
+      let data = self.unframed(protocol, deadline, limits)
+      return Packet(data, transport, protocol)
     }
-    match self.frame(deadline, limits) {
-      ok(some(b)) -> {
-        if transport == Headers {
-          return header_packet(b, limits)?
-        }
-        Packet(b, transport, protocol)
-      }
-      ok(none) -> none
-      err(e) -> return e
+    let data = self.frame(deadline, limits)
+    if transport == Headers {
+      return header_packet(data, limits)?
     }
+    Packet(data, transport, protocol)
   }
 
   /*
@@ -95,34 +81,23 @@ extend Link {
     frame begins with its length, which is never above 2^30, so it can't be
     taken for a message.
   */
-  var fn call(self, deadline: Int, limits: Limits, old: Bool) -> Packet?! {
-    let begun = self.fill(4, deadline)
-    if not begun {
-      return none
-    }
+  var fn call(self, deadline: Int, limits: Limits, old: Bool) -> Packet! {
+    self.fill(4, deadline)
     let first = self.buffer[self.start]
     if first >= 128 or first == 91 {
       let protocol = protocol_of(self.buffer, self.start, false)
-      return match self.unframed(protocol, deadline, limits) {
-        ok(some(b)) -> Packet(b, Buffered, protocol)
-        ok(none) -> none
-        err(e) -> return e
-      }
+      let data = self.unframed(protocol, deadline, limits)
+      return Packet(data, Buffered, protocol)
     }
     if first >= 64 {
       return broken("something that isn't Thrift (an HTTP request?)")
     }
 
-    match self.frame(deadline, limits) {
-      ok(some(b)) -> {
-        if b.len() >= 4 and b.byte(0) == 15 and b.byte(1) == 255 {
-          return header_packet(b, limits)?
-        }
-        Packet(b, Framed, protocol_of(b.to_list(), 0, old)?)
-      }
-      ok(none) -> none
-      err(e) -> return e
+    let data = self.frame(deadline, limits)
+    if data.len() >= 4 and data.byte(0) == 15 and data.byte(1) == 255 {
+      return header_packet(data, limits)?
     }
+    Packet(data, Framed, protocol_of(data.to_list(), 0, old)?)
   }
 }
 

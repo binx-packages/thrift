@@ -247,8 +247,8 @@ extend Code {
       self.begin("err(e) ->")
       self.line("var known = false")
       for i, t in m.method.throws {
-        match self.program.shape(self.file, t.kind) {
-          ok(StructShape(file, at)) -> {
+        match self.program.shape(self.file, t.kind)? {
+          StructShape(file, at) -> {
             let stem = self.program.names[file].stems[self.program.struct_of(file, at).name] ?? ""
             self.begin("match {self.reach(file, "{stem}_of")}(e)")
             self.begin("some(x) ->")
@@ -258,8 +258,7 @@ extend Code {
             self.line("none -> \{}")
             self.end()
           }
-          ok(_) -> {}
-          err(e) -> return e
+          _ -> {}  // can't happen: check_program saw that it's an exception
         }
       }
       self.begin("if not known")

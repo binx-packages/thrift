@@ -212,32 +212,31 @@ type Client {
     if oneway {
       return Went(link, "".to_bytes())
     }
-    match link.reply(how.transport, how.protocol, deadline, how.limits) {
-      ok(some(back)) -> {
-        match how.on_headers {
-          some(f) -> f(method, back.header.headers)
-          none -> {}
-        }
-        Went(link, back.data)
-      }
-      ok(none) -> Unavailable("thrift: {self.inside.place.text()} closed the connection without an answer")
-      err(e) -> e
+    let there = link.more(deadline - time.now_ms())
+    if not there {
+      return Unavailable("thrift: {self.inside.place.text()} closed the connection without an answer")
     }
+    let back = link.reply(how.transport, how.protocol, deadline, how.limits)
+    match how.on_headers {
+      some(f) -> f(method, back.header.headers)
+      none -> {}
+    }
+    Went(link, back.data)
   }
 
   private fn open(self) -> Link! {
     let place = self.inside.place
     let ms = self.inside.how.connect_ms
     if place.path != "" {
-      return Link(plain: net.connect_unix(place.path, ms)?)
+      return Link(links.Plain(net.connect_unix(place.path, ms)?))
     }
     if place.secure {
-      return Link(secure: tls.connect_using(place.host, place.port, self.inside.how.tls, ms)?)
+      return Link(links.Secure(tls.connect_using(place.host, place.port, self.inside.how.tls, ms)?))
     }
     if self.inside.how.tls.public_only {
-      return Link(plain: net.connect_public(place.host, place.port, ms)?)
+      return Link(links.Plain(net.connect_public(place.host, place.port, ms)?))
     }
-    Link(plain: net.connect_within(place.host, place.port, ms)?)
+    Link(links.Plain(net.connect_within(place.host, place.port, ms)?))
   }
 
   // ------------------------------------------------------------ HTTP

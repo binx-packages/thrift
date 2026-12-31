@@ -1,0 +1,191 @@
+/*
+  A service whose names BinX has other plans for; and every method of the
+  test services with arguments that are cut short or go on too long, and
+  with an answer that has nothing in it.
+*/
+
+import handlers
+import http
+import json
+import net
+import odd_things.{Choice, Error_, Later, Tree}
+import shared
+import shared_thrift
+import shop_thrift
+import thrift
+import values
+
+fn server() -> thrift.Server {
+  thrift.server().service(odd_things.odd_service(odd_things.OddServer(
+    client_: fn(_c, a: String, b: Choice, l: Later, e: Error_, n: Int, w: String, t: String) -> String! {
+      if a == "fail" {
+        return error("no")
+      }
+      "{a} {b.name()} {l.name()} {e.if} {n} {w} {t}"
+    },
+    nothing: fn(c) -> ! {
+      match c.header("wanted") {
+        "failed" -> return odd_things.Failed_().failure()
+        "unusual" -> return odd_things.Unusual(1, "because").failure()
+        "other" -> return NotFound("not here")
+        _ -> {}
+      }
+    },
+    fn: fn(_c, w: String) -> Map[String, List[Tree]]! {
+      if w == "fail" {
+        return error("no")
+      }
+      {w: [Tree(leaf: 1)]}
+    },
+  ))).service(odd_things.empty_service(odd_things.EmptyServer()))
+}
+
+fn test_odd_names() -> ! {
+  let s = server().default_service("Odd").start(26670)
+  let c = thrift.dial("127.0.0.1:26670").transport("header").connect()
+  let odd = odd_things.odd_client(c)
+  assert_eq(odd.client_("a", odd_things.ChoiceTwo, odd_things.LaterSoon, Error_(if: "x"), 5, "w", "t")?, "a TWO SOON x 5 w t")
+  assert_eq(odd.fn("k")?, {"k": [Tree(leaf: 1)]})
+  odd.nothing()
+
+  match odd.client_("fail", odd_things.ChoiceTwo, odd_things.LaterSoon, Error_(), 5, "w", "t") {
+    ok(_) -> assert(false, "it fails")
+    err(e) -> assert_eq(thrift.problem_of(e), thrift.Internal)
+  }
+  match odd.fn("fail") {
+    ok(_) -> assert(false, "it fails")
+    err(e) -> assert_eq(thrift.problem_of(e), thrift.Internal)
+  }
+
+  let kinds = {"failed": "Failed", "unusual": "Failed", "other": "Failed"}
+  for wanted, kind in kinds {
+    match odd_things.odd_client(c.with_header("wanted", wanted)).nothing() {
+      ok -> assert(false, wanted)
+      err(e) -> {
+        assert_eq(values.kind(e), kind)
+        assert_eq(odd_things.failed_of(e), wanted == "failed" ? some_failed() : none)
+        assert_eq((odd_things.unusual_of(e) ?? odd_things.Unusual()).why, wanted == "unusual" ? "because" : "")
+      }
+    }
+  }
+  assert_eq(odd_things.empty_client(c.of("Empty")).client.service, "Empty")
+  s.stop()
+}
+
+fn some_failed() -> odd_things.Failed_? {
+  odd_things.Failed_()
+}
+
+// ================================================================ every method
+
+let METHODS = ["Odd:client", "Odd:nothing", "Odd:fn", "Shop:getOrder", "Shop:saveOrder", "Shop:count", "Shop:visit", "Shop:many", "Shop:type", "Shop:ping", "Health:ping"]
+
+fn all() -> thrift.Server {
+  server()
+    .service(shop_thrift.shop_service(handlers.handlers(shared.number(0))))
+    .service(shared_thrift.health_service(shared_thrift.HealthServer(ping: fn(_c, w) -> String! {
+      if w == "" {
+        return error("no word")
+      }
+      w
+    })))
+}
+
+fn test_arguments_that_can_not_be_read() -> ! {
+  let s = all().start(26672)
+  let c = net.connect_within("127.0.0.1", 26672, 1_000)
+  for name in METHODS {
+    let oneway = name == "Shop:visit"
+    // A field without its value, and something after the end.
+    for args in ["080001 0000", "0b0001 00000001 6100 05"] {
+      var w = thrift.writer("binary")
+      w.envelope(name, oneway ? 4 : 1, 7)
+      let was = w.open()
+      w.close(was)
+      let head = w.done()
+      var body = head.to_list()
+      let _ = body.pop()
+      body.append(values.from_hex(args))
+      var frame: List[Byte] = []
+      frame.push_int32_be(body.len())
+      frame.append(body)
+      c.write_bytes(frame.to_bytes())
+      match c.read_bytes_within(oneway ? 20 : 1_000) {
+        ok(some(b)) -> {
+          // An exception (3), "bad call" (7).
+          assert_eq("{name} {b.uint32_be(4)}", "{name} 2147549187")
+          assert(b.hex().contains("08000200000007"), "{name}: {b.hex()}")
+        }
+        ok(none) -> assert(false, "{name}: closed")
+        err(_) -> assert(oneway, "{name}: no answer")
+      }
+    }
+  }
+  s.stop()
+
+  // The empty word: the handler's own failure.
+  let run = all().handler()
+  let r = run(http.incoming("POST", "/").with_body('[1,"Health:ping",1,7,{}]', "application/x-thrift"))
+  assert(r.body.contains("internal error"), r.body)
+}
+
+// Answers every call with an empty struct, in the binary protocol.
+fn nothing(l: net.Listener) -> ! {
+  l.serve(fn(c: net.Conn) {
+    while true {
+      match c.read_bytes() {
+        some(b) -> {
+          // Its envelope, as an answer (2), and the end of a struct.
+          let head = 12 + b.int32_be(8)
+          var out: List[Byte] = []
+          out.push_int32_be(head + 1)
+          out.append(values.from_hex("80010002"))
+          out.append(b.slice(8, head + 4))
+          out.push(0)
+          c.write_bytes(out.to_bytes())
+        }
+        none -> break
+      }
+    }
+  }, net.Limits())
+}
+
+fn test_answers_with_nothing_in_them() -> ! {
+  let l = net.listen_at(26671)
+  spawn nothing(l)
+  let c = thrift.connect("127.0.0.1:26671")
+  let shop = shop_thrift.shop_client(c)
+  let odd = odd_things.odd_client(c)
+  var said: List[String] = []
+  let run = [
+    fn() -> ! { let _ = shop.get_order(values.ORDER_ID)? },
+    fn() -> ! { let _ = shop.count()? },
+    fn() -> ! { let _ = shop.type("a", "b")? },
+    fn() -> ! { let _ = shop.ping("a")? },
+    fn() -> ! { let _ = shop.many(shop_thrift.ShopManyArgs(a: 1))? },
+    fn() -> ! { let _ = odd.fn("a")? },
+    fn() -> ! { let _ = odd.client_("a", odd_things.ChoiceTwo, odd_things.LaterSoon, Error_(), 5, "w", "t")? },
+    fn() -> ! { let _ = shared_thrift.health_client(c).ping("a")? },
+  ]
+  for f in run {
+    match f() {
+      ok -> said.push("nothing")
+      err(e) -> {
+        assert_eq(thrift.problem_of(e), thrift.NoAnswer)
+        said.push(e.message)
+      }
+    }
+  }
+  assert_eq(said[0], "thrift: the server answered getOrder without a value")
+  assert(not said.contains("nothing"), json.encode(said))
+  // These have nothing to give.
+  odd.nothing()
+  shop.save_order(shop_thrift.Order(id: values.ORDER_ID), false)
+  l.close_listener()
+}
+
+// The defaults of what a call carries, when it leaves them out.
+fn test_defaults_of_arguments() {
+  assert_eq(odd_things.OddClientArgs(later: odd_things.LaterSoon, error: Error_()).count, 5)
+  assert_eq(shop_thrift.ShopSaveOrderArgs(shop_thrift.Order(id: "a")).again, true)
+}

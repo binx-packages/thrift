@@ -2,9 +2,11 @@
   What strangers do to a server, and its settings.
 */
 
+import command
 import handlers
 import http
 import net
+import os
 import shared
 import shop_thrift
 import thrift
@@ -408,4 +410,92 @@ fn test_http_requests_that_are_no_call() -> ! {
   assert_eq(good.body, "[1,\"ping\",2,7,\{\"0\":\{\"str\":\"a\"\}\}]")
   assert_eq(good.content_type, "application/x-thrift")
   assert_eq(post("[1,\"visit\",4,7,\{\}]").body, "")
+}
+
+// ================================================================ what is left
+
+fn test_calls_one_behind_the_other() -> ! {
+  // Without frames, and cut in the middle of the second one.
+  let s = shop().start(26634)
+  let one = from_hex("80010001 00000004 70696e67 00000007 0b0001 00000001 61 00")
+  let c = net.connect_within("127.0.0.1", 26634, 1_000)
+  c.write_bytes(one + one.slice(0, 10))
+  time.sleep(50)
+  c.write_bytes(one.slice(10, one.len()) + one)
+  var back: List[Byte] = []
+  while back.len() < 3 * 25 {
+    match c.read_bytes_within(1_000) {
+      ok(some(b)) -> back.append(b)
+      _ -> break
+    }
+  }
+  let answer = "80010002 00000004 70696e67 00000007 0b0000 00000001 61 00".replace(" ", "")
+  assert_eq(back.to_bytes().hex(), answer.repeat(3))
+  s.stop()
+}
+
+fn test_a_call_that_comes_while_another_is_answered() -> ! {
+  let looked: Channel[Bool] = channel()
+  var h = handlers.handlers(shared.number(0))
+  h.ping = fn(c, w) -> String! {
+    time.sleep(100)
+    looked.send(c.left())
+    looked.send(c.left())
+    w
+  }
+  let s = thrift.server().service(shop_thrift.shop_service(h)).start(26635)
+  let c = net.connect_within("127.0.0.1", 26635, 1_000)
+  c.write_bytes(ping_bytes())
+  time.sleep(30)
+  // Its first half, then its second.
+  let next = ping_bytes()
+  c.write_bytes(next.slice(0, 7))
+  time.sleep(120)
+  c.write_bytes(next.slice(7, next.len()))
+  for _ in 0..4 {
+    assert_eq(looked.receive(), false)
+  }
+  var n = 0
+  while n < 2 * 29 {
+    match c.read_bytes_within(1_000) {
+      ok(some(b)) -> n += b.len()
+      _ -> break
+    }
+  }
+  assert_eq(n, 2 * 29)
+  s.stop()
+}
+
+fn test_a_signal_ends_it() -> ! {
+  let ended: Channel[Bool] = channel()
+  spawn serve_until_told(ended)
+  time.sleep(300)
+  still_good(26636)
+  let _ = command.new("kill").args(["-TERM", "{os.pid()}"]).run()?
+  assert_eq(ended.receive(), true)
+}
+
+fn serve_until_told(ended: Channel[Bool]) -> ! {
+  shop().serve(26636)
+  ended.send(true)
+}
+
+fn test_all_the_calls_together_have_a_limit() -> ! {
+  let s = shop().memory("20 MB").start(26637)
+  // Many that begin a large message, and don't end it.
+  var held: List[net.Conn] = []
+  let begin = from_hex("00f00000 80010001 00000004 70696e67 00000007 0b0001 00e00000")
+  let piece = "a".repeat(1_000_000).to_bytes()
+  for _ in 0..12 {
+    let c = net.connect_within("127.0.0.1", 26637, 1_000)
+    let _ = c.write_bytes(begin)
+    for _ in 0..4 {
+      let _ = c.write_bytes_within(piece, 500)
+    }
+    held.push(c)
+  }
+  time.sleep(100)
+  assert(s.clients() < 12, "{s.clients()} of 12 are still there")
+  still_good(26637)
+  s.stop_now()
 }

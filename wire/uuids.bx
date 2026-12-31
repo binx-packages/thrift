@@ -3,8 +3,6 @@
   bytes on the wire.
 */
 
-let NO_UUID = "00000000-0000-0000-0000-000000000000"
-
 fn uuid_text(data: Bytes, at: Int) -> String {
   let h = data.slice(at, at + 16).hex()
   "{h.slice(0, 8)}-{h.slice(8, 12)}-{h.slice(12, 16)}-{h.slice(16, 20)}-{h.slice(20, 32)}"

@@ -80,12 +80,13 @@ extend Code {
       EnumShape(file, at) -> {
         let e = self.program.enum_of(file, at)
         let text = self.value(key, given, spot)
+        var number = 0
         for v in e.values {
           if text == self.case_text(file, "{e.name}.{v.name}") {
-            return "{v.number}"
+            number = v.number
           }
         }
-        self.unfit(spot, "{e.name} has no such value")
+        "{number}"
       }
       _ -> self.value(key, given, spot)
     }
@@ -274,25 +275,37 @@ extend Code {
   }
 
   // Whether the type holds binary values, which only a function can make.
-  fn has_binary(self, shape: Shape, steps: Int) -> Bool! {
-    if steps > 20 {
-      return false
-    }
-    match shape {
-      BaseShape(_, name) -> name == "binary"
-      EnumShape(_, _) -> false
-      ListShape(item) -> self.has_binary(item, steps + 1)
-      SetShape(item) -> self.has_binary(item, steps + 1)
-      MapShape(key, value) -> self.has_binary(key, steps + 1)? or self.has_binary(value, steps + 1)?
-      StructShape(file, at) -> {
-        for f in self.program.struct_of(file, at).fields {
-          if self.has_binary(self.program.shape(file, f.kind)?, steps + 1)? {
+  fn has_binary(self, shape: Shape) -> Bool! {
+    var todo = [shape]
+    var seen: Map[String, Bool] = {}
+    while todo.len() > 0 {
+      let next = todo.pop() ?? shape
+      match next {
+        BaseShape(_, name) -> {
+          if name == "binary" {
             return true
           }
         }
-        false
+        EnumShape(_, _) -> {}
+        ListShape(item) -> todo.push(item)
+        SetShape(item) -> todo.push(item)
+        MapShape(key, value) -> {
+          todo.push(key)
+          todo.push(value)
+        }
+        StructShape(file, at) -> {
+          // Each struct once: it may have itself inside.
+          if seen.has("{file} {at}") {
+            continue
+          }
+          seen["{file} {at}"] = true
+          for f in self.program.struct_of(file, at).fields {
+            todo.push(self.program.shape(file, f.kind)?)
+          }
+        }
       }
     }
+    false
   }
 
   // All the file's constants.
@@ -303,7 +316,7 @@ extend Code {
       let name = self.own().constants[c.name] ?? ""
       self.line("")
       self.doc(c.doc)
-      if self.has_binary(shape, 0)? {
+      if self.has_binary(shape)? {
         self.begin("fn {name.lower()}() -> {self.type_text(shape)}")
         self.line(text)
         self.end()

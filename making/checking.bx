@@ -18,7 +18,7 @@ fn check_program(p: Program) -> ! {
       }
     }
     for at, s in idl.structs {
-      if needs_itself(p, file, at, [])? {
+      if needs_itself(p, file, at)? {
         return Invalid("{idl.path}:{s.line}: {s.name} needs an {s.name} inside it, which needs another, without an end: make the field optional")
       }
     }
@@ -33,25 +33,36 @@ private fn is_exception(p: Program, file: Int, kind: model.TypeRef) -> Bool! {
 }
 
 // Whether a struct can only be made with another one of its own kind.
-private fn needs_itself(p: Program, file: Int, at: Int, above: List[String]) -> Bool! {
-  let key = "{file} {at}"
-  if above.contains(key) {
-    return above[0] == key
-  }
-  var path = above
-  path.push(key)
-  for f in p.struct_of(file, at).fields {
-    if f.need != model.Required {
-      continue
-    }
-    match p.shape(file, f.kind)? {
-      StructShape(other, there) -> {
-        if needs_itself(p, other, there, path)? {
-          return true
-        }
+private fn needs_itself(p: Program, file: Int, at: Int) -> Bool! {
+  let me = "{file} {at}"
+  var todo = [Place(file, at)]
+  var seen: Map[String, Bool] = {}
+  while todo.len() > 0 {
+    let next = todo.pop() ?? Place(file, at)
+    for f in p.struct_of(next.file, next.at).fields {
+      if f.need != model.Required {
+        continue
       }
-      _ -> {}
+      match p.shape(next.file, f.kind)? {
+        StructShape(other, there) -> {
+          let key = "{other} {there}"
+          if key == me {
+            return true
+          }
+          if not seen.has(key) {
+            seen[key] = true
+            todo.push(Place(other, there))
+          }
+        }
+        _ -> {}
+      }
     }
   }
   false
+}
+
+// A struct: its file, and its number in it.
+private type Place {
+  file: Int
+  at: Int
 }

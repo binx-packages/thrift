@@ -8,9 +8,13 @@ import time
 import tls
 import wire.limits.{broken}
 
+enum Wire {
+  Plain(plain: net.Conn)
+  Secure(secure: tls.Conn)
+}
+
 type Link {
-  plain: net.Conn? = none
-  secure: tls.Conn? = none
+  wire: Wire
   // What came, and how much of it was taken already.
   buffer: List[Byte] = []
   start: Int = 0
@@ -46,13 +50,9 @@ type Link {
 
   fn arrived(self, ms: Int) -> Bytes?! {
     let wait = ms < 0 ? 0 : ms
-    match self.secure {
-      some(c) -> return c.read_bytes_within(wait)
-      none -> {}
-    }
-    match self.plain {
-      some(c) -> c.read_bytes_within(wait)
-      none -> none
+    match self.wire {
+      Plain(c) -> c.read_bytes_within(wait)
+      Secure(c) -> c.read_bytes_within(wait)
     }
   }
 
@@ -60,14 +60,9 @@ type Link {
   fn send(self, data: Bytes, deadline: Int) -> ! {
     let left = deadline - time.now_ms()
     let wait = left < 1 ? 1 : left
-    var sent = false
-    match self.secure {
-      some(c) -> sent = c.write_bytes_within(data, wait)
-      none -> {}
-    }
-    match self.plain {
-      some(c) -> sent = c.write_bytes_within(data, wait)
-      none -> {}
+    let sent = match self.wire {
+      Plain(c) -> c.write_bytes_within(data, wait)
+      Secure(c) -> c.write_bytes_within(data, wait)
     }
     if not sent {
       return Unavailable("thrift: the connection was closed")
@@ -88,47 +83,39 @@ type Link {
 
   // This process has it from now on.
   fn keep(self) {
-    match self.secure {
-      some(c) -> {
-        let _ = c.keep()
-      }
-      none -> {}
-    }
-    match self.plain {
-      some(c) -> {
-        let _ = c.keep()
-      }
-      none -> {}
+    let _ = match self.wire {
+      Plain(c) -> c.keep()
+      Secure(c) -> c.keep()
     }
   }
 
   fn address(self) -> String {
-    match self.secure {
-      some(c) -> return c.address()
-      none -> {}
+    match self.wire {
+      Plain(c) -> c.address()
+      Secure(c) -> c.address()
     }
-    match self.plain {
-      some(c) -> c.address()
-      none -> ""
+  }
+
+  // The most seconds that it may be silent before the door closes it.
+  fn allow(self, seconds: Int) {
+    match self.wire {
+      Plain(c) -> c.allow_silence(seconds)
+      Secure(c) -> c.allow_silence(seconds)
     }
   }
 
   // Who the client's certificate says it is; "" without one.
   fn subject(self) -> String {
-    match self.secure {
-      some(c) -> c.peer_subject()
-      none -> ""
+    match self.wire {
+      Plain(_) -> ""
+      Secure(c) -> c.peer_subject()
     }
   }
 
   fn close(self) {
-    match self.secure {
-      some(c) -> c.close()
-      none -> {}
-    }
-    match self.plain {
-      some(c) -> c.close()
-      none -> {}
+    match self.wire {
+      Plain(c) -> c.close()
+      Secure(c) -> c.close()
     }
   }
 
@@ -147,21 +134,16 @@ type Link {
 
   /*
     Waits until `n` bytes are there. The memory grows with what came, not
-    with what a size promised. false: the connection ended before the
-    first of them.
+    with what a size promised.
   */
-  var fn fill(self, n: Int, deadline: Int) -> Bool! {
+  var fn fill(self, n: Int, deadline: Int) -> ! {
     while self.waiting() < n {
       self.tidy()
       let there = self.more(deadline - time.now_ms())
       if not there {
-        if self.waiting() == 0 {
-          return false
-        }
         return broken("the connection was closed in the middle of a message")
       }
     }
-    true
   }
 
   // Takes the first `n` bytes out of the buffer.

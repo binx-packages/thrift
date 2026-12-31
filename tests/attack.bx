@@ -1,0 +1,43 @@
+/*
+  What a stranger's message can be, tried on one reader: cut short at every
+  byte, sent twice, and with every byte changed. A reader may refuse or
+  understand something else; it never stops the program, and it never takes
+  a message without its end.
+*/
+
+import values
+
+fn attack(data: Bytes, read: fn(Bytes) -> !) -> ! {
+  read(data)
+  for n in 0..data.len() {
+    let got = understood(data.slice(0, n), read)
+    assert(not got, "{data.hex()} was taken with {n} bytes of {data.len()}")
+  }
+  if data.len() > 1 {
+    let twice = understood(data.slice(0, data.len() - 1) + data, read)
+    assert(not twice, "{data.hex()}: its fields came twice")
+  }
+
+  // The numbers of the types, a negative one, and what lies outside.
+  let others = [0, 1, 2, 3, 6, 8, 10, 11, 12, 13, 14, 15, 16, 127, 128, 255]
+  var changed = data.to_list()
+  for i in 0..changed.len() {
+    let was = changed[i]
+    for other in others {
+      changed[i] = other
+      let _ = understood(changed.to_bytes(), read)
+    }
+    changed[i] = was
+  }
+}
+
+// Whether it was taken; a refusal has to be of the right kind.
+private fn understood(data: Bytes, read: fn(Bytes) -> !) -> Bool {
+  match read(data) {
+    ok -> true
+    err(e) -> {
+      assert(values.kind(e) == "Invalid", e.message)
+      false
+    }
+  }
+}

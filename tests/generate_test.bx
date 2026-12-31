@@ -49,7 +49,7 @@ fn test_included_files_are_looked_for() -> ! {
     "common/money.thrift": "include 'size.thrift'\nstruct Money \{ 1: size.Size s \}",
     "lib/size.thrift": "enum Size \{ A \}",
   }
-  let got = made(files, thrift.Wanted(["api/shop.thrift"], folders: ["lib"], out: "src"))
+  let got = made(files, thrift.Wanted(["api/shop.thrift"], folders: ["api", "lib"], out: "src"))
   assert_eq(got.keys(), ["src/size_thrift.bx", "src/money_thrift.bx", "src/shop_thrift.bx"])
   assert((got["src/shop_thrift.bx"] ?? "").contains("import money_thrift\nimport size_thrift\nimport thrift"), "imports")
   assert((got["src/shop_thrift.bx"] ?? "").contains("  m: money_thrift.Money? = none"), "a type of another file")
@@ -71,6 +71,11 @@ fn test_a_module_has_a_name_that_binx_takes() -> ! {
 fn test_constants() {
   assert_eq(shop_thrift.CITY, "Montr\"éal\" \{H2X\}")
   assert_eq(shop_thrift.GST, 0.05)
+  assert_eq(shop_thrift.MAX_LINES, 50)
+  assert_eq(shop_thrift.PRICES, {"latte": 525, "bagel": 325})
+  assert_eq(shop_thrift.KNOWN, [thrift.Entry(shared_thrift.Money(5), true)])
+  assert_eq(odd_things.FOUR, 4)
+  assert_eq(odd_things.CHOICES, {4: 1, 0: 2})
   assert_eq(shop_thrift.CITIES, ["Montreal", "Quebec", "Laval"])
   assert_eq(shop_thrift.WORDS, {1: "paid", -1: "late"})
   assert_eq(shop_thrift.FIRST.item, "latte")
@@ -85,6 +90,12 @@ fn test_constants() {
   assert(shop_thrift.OPEN, "open")
   assert_eq(odd_things.album()[0].size, odd_things.Size(4, 4))
   assert_eq(odd_things.front().choices, [odd_things.ChoiceTwo, odd_things.ChoiceFour])
+}
+
+fn test_a_text_with_every_odd_character() -> ! {
+  // As it stands in the file, or written as an escape.
+  let got = made({"a.thrift": "const string A = 'a\tb\rc\0d\u{1b}e\\n\\t\\r\\\\'"}, thrift.Wanted(["a.thrift"]))
+  assert((got["a_thrift.bx"] ?? "").contains("let A: String = \"a\\tb\\rc\\0d\\u\{1b\}e\\n\\t\\r\\\\\""), got["a_thrift.bx"] ?? "")
 }
 
 fn test_enums_by_name_and_number() {
@@ -155,6 +166,7 @@ fn test_mistakes_are_said_with_their_line() {
     ["struct A \{ 1: required B b \}\nstruct B \{ 1: required A a \}", "1: A needs an A inside it, which needs another, without an end: make the field optional"],
     ["const i32 A = B", "1: there is no constant called B"],
     ["const i32 A = x.B", "1: x.B isn't known: no file is included as x"],
+    ["const i32 A = x.B.C", "1: x.B.C isn't known: no file is included as x.B"],
     ["const i32 A = B\nconst i32 B = A", "2: a constant that is made of itself"],
     ["enum E \{ X \}\nconst E A = E.Y", "2: E has no value Y"],
     ["enum E \{ X \}\nconst E A = 5", "2: E has no value 5"],
@@ -197,6 +209,7 @@ fn test_rules_that_can_not_be() {
     ["i32 a (vt.lt = '@len(5)')", "1: vt.lt: only @len($field) is known"],
     ["i32 a (vt.in = '1, 2')", "1: vt.in needs a list: \"[1, 2]\""],
     ["i32 a (vt.min_size = '1')", "1: vt.min_size isn't a rule for this type"],
+    ["E a (vt.min_size = '1')", "1: vt.min_size isn't a rule for this type"],
     ["i32 a (vt.prefix = '1')", "1: vt.prefix isn't a rule for this type"],
     ["i32 a (vt.defined_only = 'true')", "1: vt.defined_only isn't a rule for this type"],
     ["i32 a (vt.elem.lt = '1')", "1: a rule of a can't be: only lists, sets and maps have something inside"],
@@ -210,7 +223,7 @@ fn test_rules_that_can_not_be() {
     ["i32 a (vt.lt = '$b'), 2: optional i32 b", "1: vt.lt: b may be missing, so nothing can be compared with it"],
   ]
   for c in cases {
-    let got = refused("struct S \{ 1: {c[0]} \}")
+    let got = refused("struct S \{ 1: {c[0]} \} enum E \{ A \}")
     assert(got.starts_with(c[1]), "{c[0]}: {got}")
   }
 }

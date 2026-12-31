@@ -62,13 +62,9 @@ fn everything(blobs: Bool) -> Everything {
 
 // The official bytes of a value in a protocol.
 fn golden(value: String, protocol: String) -> Bytes! {
-  for l in fs.read("tests/data/golden.txt")?.split("\n") {
-    let parts = l.split("|")
-    if parts.len() == 3 and parts[0] == value and parts[1] == protocol {
-      return from_hex(parts[2])
-    }
-  }
-  NotFound("no {value} in {protocol}")
+  let name = "{value}|{protocol}|"
+  let lines = fs.read("tests/data/golden.txt")?.split("\n").filter(fn(l) => l.starts_with(name))
+  from_hex(lines[0].slice(name.len(), lines[0].len()))
 }
 
 // "80 01 00" -> the bytes
