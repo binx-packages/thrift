@@ -188,6 +188,7 @@ fn test_mistakes_are_said_with_their_line() {
     ["const double A = 'a'", "1: this value isn't of the type double"],
     ["const uuid A = 5", "1: this value isn't of the type uuid"],
     ["const uuid A = 'x'", "1: \"x\" isn't a uuid"],
+    ["const uuid A = '0123456é01234567890123456789012'", "1: \"0123456é01234567890123456789012\" isn't a uuid"],
     ["const list<i32> A = 5", "1: a list is written [1, 2]"],
     ["const list<i32> A = \{1: 2\}", "1: a list is written [1, 2]"],
     ["const map<i32, i32> A = 5", "1: a map is written \{\"key\": value\}"],

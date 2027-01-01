@@ -231,7 +231,7 @@ extend Code {
         match given {
           TextValue(t) -> {
             let plain = t.replace("\{", "").replace("}", "")
-            let whole = plain.len() == 32 ? "{plain.slice(0, 8)}-{plain.slice(8, 12)}-{plain.slice(12, 16)}-{plain.slice(16, 20)}-{plain.slice(20, 32)}" : plain
+            let whole = plain.len() == 32 and plain.to_bytes().to_list().filter(fn(b) => b > 127).len() == 0 ? "{plain.slice(0, 8)}-{plain.slice(8, 12)}-{plain.slice(12, 16)}-{plain.slice(16, 20)}-{plain.slice(20, 32)}" : plain
             match uuid_bytes(whole) {
               some(_) -> return literal(whole.lower())
               none -> return self.unfit(spot, "\"{t}\" isn't a uuid")
