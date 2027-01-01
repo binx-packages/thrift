@@ -259,8 +259,17 @@ fn pings(c: ShopClient, done: Channel[String!]) {
 
 fn test_many_processes_share_the_connections() -> ! {
   var h = handlers.handlers(shared.number(0))
+  let held = shared.number(0)
+  let go_on = shared.number(0)
   h.ping = fn(_c, w) -> String! {
-    time.sleep(20)
+    if held.get() >= 0 {
+      time.sleep(20)
+      return w
+    }
+    held.add(-1)
+    while go_on.get() == 0 {
+      time.sleep(2)
+    }
     w
   }
   let s = thrift.server().service(shop_thrift.shop_service(h)).start(26657)
@@ -277,13 +286,22 @@ fn test_many_processes_share_the_connections() -> ! {
   assert(s.clients() <= 5, "{s.clients()} connections")
 
   // All busy for longer than a call may take.
+  // (Held until the end: on a slow computer a fixed time was over too soon.)
+  held.set(-1)
   for _ in 0..5 {
     spawn pings(c, done)
   }
-  time.sleep(5)
+  while held.get() > -6 {
+    time.sleep(2)
+  }
   match shop_thrift.shop_client(base.within(5)).ping("a") {
     ok(_) -> assert(false, "all are busy")
     err(e) -> assert(e.message.contains("all 5 connections are busy"), e.message)
+  }
+  go_on.set(1)
+  for _ in 0..5 {
+    let one: String! = done.receive() ?? "nothing"
+    assert_eq(one?, "a")
   }
   s.stop()
 }
