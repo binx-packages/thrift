@@ -3,6 +3,7 @@
   that isn't right.
 */
 
+import idl.tokens
 import idl.model.{ConstValue, Idl}
 import idl.reading.{read_file}
 
@@ -162,4 +163,20 @@ fn test_nesting_has_a_limit() {
   assert_eq(refused("typedef {"list<".repeat(100)}i32{">".repeat(100)} A"), "1: this is nested more than 60 deep")
   assert_eq(refused("const i32 a = {"[".repeat(100)}"), "1: this is nested more than 60 deep")
   assert_eq(refused("typedef {"list<".repeat(50)}i32{">".repeat(50)} A"), "nothing")
+}
+
+// A letter outside ASCII where none may stand is refused with its line, whole: it was cut
+// in two, and the generator stopped.
+fn test_letters_outside_ascii() {
+  for text, letter in ({"struct Café \{}": "é", "const string a = \"\\é\"": "é", "const i32 a = 1é": "é", "漢": "漢", "struct A \{ 1: string b ? }": "?", "const i32 a = 1/é": "/"}) {
+    match tokens.tokens("\n" + text, "a.thrift") {
+      ok(_) -> panic("read: {text}")
+      err(e) -> assert(e.message.starts_with("a.thrift:2: ") and e.message.contains(letter), e.message)
+    }
+  }
+}
+
+fn test_texts_outside_ascii() -> ! {
+  let all = tokens.tokens("const string a = 'é漢' // été", "a.thrift")?
+  assert_eq(all[4].text, "é漢")
 }

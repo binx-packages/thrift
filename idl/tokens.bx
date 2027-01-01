@@ -66,7 +66,7 @@ fn tokens(source: String, path: String) -> List[Token]! {
       continue
     }
 
-    var token = Token(Sign, source.slice(at, at + 1), line)
+    var token = Token(Sign, letter_at(source, at), line)
     if is_letter(c) {
       let end = end_of_word(source, at)
       token = word(source.slice(at, end), line)
@@ -91,7 +91,22 @@ fn tokens(source: String, path: String) -> List[Token]! {
 }
 
 private fn starts_at(source: String, at: Int, word: String) -> Bool {
-  at + word.len() <= source.len() and source.slice(at, at + word.len()) == word
+  // (By its bytes: after a letter of `word` may come half of a longer one.)
+  for i in 0..word.len() {
+    if at + i >= source.len() or source.byte(at + i) != word.byte(i) {
+      return false
+    }
+  }
+  true
+}
+
+// The whole letter at `at`: one outside ASCII takes two to four bytes.
+private fn letter_at(source: String, at: Int) -> String {
+  var end = at + 1
+  while end < source.len() and source.byte(end) & 0xC0 == 0x80 {
+    end += 1
+  }
+  source.slice(at, end)
 }
 
 private fn is_letter(c: Int) -> Bool {
@@ -136,7 +151,7 @@ private fn end_of_number(source: String, start: Int) -> Int {
     at += 1
   }
   // A letter that starts no number is a word of its own in the message.
-  if at == start { start + 1 } else { at }
+  if at == start { start + letter_at(source, start).len() } else { at }
 }
 
 private fn number(text: String, path: String, line: Int) -> Token! {
@@ -205,7 +220,7 @@ private fn quoted(source: String, start: Int, path: String, line: Int) -> Text! 
     if source.slice(end, end + 1) == mark {
       return Text(parts.join(""), end + 1)
     }
-    let c = source.slice(end + 1, end + 2)
+    let c = letter_at(source, end + 1)
     match c {
       "n" -> parts.push("\n")
       "r" -> parts.push("\r")
