@@ -128,7 +128,11 @@ extend Reader {
     self.close(was)
     // The text is the server's: a megabyte of it helps nobody.
     if message.len() > 2000 {
-      message = "{message.slice(0, 2000).to_bytes().to_string_lossy()}..."
+      var end = 2000
+      while message.byte(end) & 0xC0 == 0x80 {
+        end -= 1
+      }
+      message = "{message.slice(0, end)}..."
     }
     let p = kind >= 0 and kind < PROBLEMS.len() ? PROBLEMS[kind] : Unknown
     problem(p, "thrift: {method}: {message == "" ? p.text() : message}")

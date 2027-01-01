@@ -67,3 +67,15 @@ fn test_an_address_in_a_message_has_no_password() -> ! {
     assert_eq(how.read_address(address)?.text(), shown)
   }
 }
+
+// The server's text is cut at 2,000 bytes, never inside a letter.
+fn test_a_long_problem_with_accents() -> ! {
+  for before in ["", "a"] {
+    var w = thrift.writer("binary")
+    w.write_problem(failures.Internal, before + "é".repeat(1_500))
+    var r = thrift.reader(w.done(), "binary")
+    let e = r.read_problem("orders")
+    assert(e.message.contains("éé..."))
+    assert(not e.message.contains("�"))
+  }
+}
